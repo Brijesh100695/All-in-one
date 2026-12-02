@@ -538,7 +538,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {!isExamRunning && !isAuthPage && (
+      {!isExamRunning && !isAuthPage && !isAdminCenter && (
         <Header
           activeTab={activeTab}
           setActiveTab={(tab) => {
