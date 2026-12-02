@@ -21,14 +21,13 @@ type AccessPlan = {
   testAccessLimit: number;
 };
 
-/** Compatibility guard for legacy named packs created before testAccessLimit. */
+/**
+ * The administrator-configured limit is the only source of truth.  Plan names,
+ * prices and codes are display data and must never decide how many papers a
+ * student can unlock.
+ */
 export function getRequiredAssignedPaperCount(plan: Pick<AccessPlan, 'code' | 'name' | 'testAccessLimit'>): number {
-  const configured = Math.max(0, Number(plan.testAccessLimit) || 0);
-  if (configured > 0) return configured;
-  const label = `${plan.code || ''} ${plan.name || ''}`;
-  if (/STANDARD/i.test(label)) return 15;
-  if (/BOOSTER/i.test(label)) return 5;
-  return 0;
+  return Math.max(0, Number(plan.testAccessLimit) || 0);
 }
 
 function jsonStringList(value?: string | null): string[] {
@@ -49,6 +48,11 @@ export function includedTestIds(plan: Pick<AccessPlan, 'includedMockTestsJson'>)
 /** True only when this plan's saved portal and test selection include the test. */
 export function planAppliesToTest(plan: AccessPlan, test: AccessControlledTest): boolean {
   const selectedTests = includedTestIds(plan);
+  const planPortal = String(plan.examSlug || '').trim().toLowerCase();
+  const testPortal = String(test.exam?.slug || '').trim().toLowerCase();
+  // A plan configured for one portal can never unlock a paper in another,
+  // even if an invalid legacy row contains that test ID.
+  if (planPortal && (!testPortal || planPortal !== testPortal)) return false;
   // Paid plan access is always an explicit allow-list. An empty assignment
   // must fail closed; it can never be interpreted as portal-wide all-access.
   return selectedTests.includes(test.id);
@@ -94,7 +98,12 @@ export async function getMockAccessDecision(
       select: { planCode: true, source: true },
     }),
     prisma.subscription.findMany({
-      where: { userId, status: 'ACTIVE', OR: [{ endDate: null }, { endDate: { gt: now } }] },
+      where: {
+        userId,
+        status: 'ACTIVE',
+        startDate: { lte: now },
+        OR: [{ endDate: null }, { endDate: { gt: now } }],
+      },
       include: {
         plan: true,
         // A paid subscription is never sufficient by itself.  It must be
@@ -123,7 +132,11 @@ export async function getMockAccessDecision(
 
   for (const subscription of activeSubscriptions) {
     const plan = subscription.plan;
-    if (plan.price <= 0 || plan.code.includes('FREE') || !plan.isPublished || !planAppliesToTest(plan, test)) continue;
+    // Publishing controls new checkout availability, not a verified purchaser's
+    // existing contract. Refunds/revocations change subscription status and
+    // therefore fail this query; archiving a plan alone must not erase valid
+    // student access.
+    if (plan.price <= 0 || plan.code.includes('FREE') || !planAppliesToTest(plan, test)) continue;
 
     const payment = subscription.payment;
     const isVerifiedPlanPayment = Boolean(

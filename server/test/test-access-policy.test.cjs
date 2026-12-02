@@ -31,12 +31,14 @@ new Function('require', 'exports', 'module', compiled)(
 );
 
 const {
+  getRequiredAssignedPaperCount,
   getMockAccessDecision,
   getMockAccessType,
 } = moduleExports;
 
 const premiumTest = { id: 'test-included', accessType: 'premium', exam: { slug: 'jee-main' } };
 const otherPremiumTest = { id: 'test-locked', accessType: 'premium', exam: { slug: 'jee-main' } };
+const freeTest = { id: 'test-free', accessType: 'free', exam: { slug: 'jee-main' } };
 const paidPlan = (overrides = {}) => ({
   id: 'plan-5',
   code: 'PLAN_JEE_BOOSTER',
@@ -44,6 +46,7 @@ const paidPlan = (overrides = {}) => ({
   price: 5,
   currency: 'INR',
   isPublished: true,
+  examSlug: 'jee-main',
   testAccessLimit: 5,
   includedMockTestsJson: JSON.stringify(['test-included', 'test-2', 'test-3', 'test-4', 'test-5']),
   ...overrides,
@@ -74,13 +77,16 @@ async function decisionFor(test, subscriptions = []) {
 async function main() {
   assert.equal(getMockAccessType({ accessType: 'PREMIUM' }), 'premium');
   assert.equal(getMockAccessType({ accessLevel: 'paid' }), 'premium');
+  assert.equal((await decisionFor(freeTest)).allowed, true, 'authenticated students can start free tests without a subscription');
 
   assert.equal((await decisionFor(premiumTest)).allowed, false, 'new student cannot open premium test');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ id: 'free-plan', code: 'PLAN_JEE_FREE_0', price: 0 }), verifiedPayment({ planId: 'free-plan', amount: 0 }))])).allowed, false, 'Free Starter subscription cannot unlock premium papers');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ status: 'PENDING' }))])).allowed, false, 'pending payment cannot unlock');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ status: 'FAILED' }))])).allowed, false, 'failed payment cannot unlock');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ planId: 'other-plan' }))])).allowed, false, 'payment must belong to the purchased plan');
-  assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ isPublished: false }))])).allowed, false, 'archived plan cannot unlock');
+  assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ userId: 'student-2' }))])).allowed, false, 'payment must belong to the authenticated student');
+  assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ examSlug: 'neet-ug' }))])).allowed, false, 'a plan cannot unlock a paper from another examination portal');
+  assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ isPublished: false }))])).allowed, true, 'archiving a plan must preserve legitimate verified subscriber access');
 
   const entitled = await decisionFor(premiumTest, [subscription()]);
   assert.equal(entitled.allowed, true, 'verified paid plan unlocks assigned test');
@@ -91,8 +97,10 @@ async function main() {
   const standardPlan = paidPlan({ id: 'plan-15', code: 'PLAN_STANDARD_49', testAccessLimit: 15, includedMockTestsJson: JSON.stringify(standardIds) });
   assert.equal((await decisionFor(premiumTest, [subscription(standardPlan, verifiedPayment({ planId: 'plan-15', amount: 49 }))])).allowed, true, '₹49 plan unlocks an explicitly assigned paper');
   assert.equal((await decisionFor(premiumTest, [subscription({ ...standardPlan, includedMockTestsJson: JSON.stringify(standardIds.slice(0, 14)) }, verifiedPayment({ planId: 'plan-15', amount: 49 }))])).allowed, false, '₹49 plan with fewer than 15 assigned papers fails closed');
+  assert.equal(getRequiredAssignedPaperCount({ code: 'PLAN_CUSTOM_1', name: 'Any name', testAccessLimit: 0 }), 0, 'plan names must never hardcode an entitlement limit');
 
   assert.equal(state.subscriptionQuery.where.status, 'ACTIVE');
+  assert.ok(state.subscriptionQuery.where.startDate?.lte instanceof Date, 'future subscriptions are excluded in the database query');
   assert.ok(state.subscriptionQuery.where.OR.some((rule) => rule.endDate?.gt instanceof Date), 'expired subscriptions are excluded in the database query');
   console.log('test-access policy checks passed');
 }

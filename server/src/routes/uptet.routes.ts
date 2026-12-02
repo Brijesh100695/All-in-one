@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prisma';
 import { authenticate } from '../middleware/auth';
+import { canAccessMockTest, getMockAccessType, isStaffRole } from '../test-access';
 
 const router = Router();
 
@@ -154,14 +155,18 @@ router.get('/tests', async (req: Request, res: Response) => {
   }
 });
 
-// 3. Get detailed test with questions & bilingual text
-router.get('/tests/:id', async (req: Request, res: Response) => {
+// 3. Get detailed test questions. This is deliberately authenticated and
+// entitlement-gated: archive URLs must never become a premium-content bypass.
+// Answer keys and solutions remain available only through an owned completed
+// attempt's review endpoint.
+router.get('/tests/:id', authenticate, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
 
     const test = await prisma.test.findUnique({
       where: { id },
       include: {
+        exam: { select: { slug: true } },
         examYear: true,
         patternVersion: {
           include: { sections: { orderBy: { order: 'asc' } } },
@@ -180,6 +185,37 @@ router.get('/tests/:id', async (req: Request, res: Response) => {
       return;
     }
 
+    if (test.exam.slug !== 'uptet') {
+      res.status(404).json({ error: 'UPTET test not found' });
+      return;
+    }
+
+    const targetPortal = String(req.user?.targetExamId || '').trim().toLowerCase();
+    if (req.user?.role === 'STUDENT' && targetPortal && targetPortal !== 'uptet') {
+      res.status(403).json({ error: 'Your account is not authorized for this examination portal.' });
+      return;
+    }
+
+    const isPremium = getMockAccessType(test) === 'premium';
+    if (!isStaffRole(req.user?.role) && isPremium) {
+      const now = new Date();
+      const isLive = test.isPublished && test.isActive && test.status === 'ACTIVE';
+      if (!isLive || (test.availableFrom && now < test.availableFrom) || (test.availableTo && now > test.availableTo)) {
+        res.status(403).json({ error: 'TEST_UNAVAILABLE', message: 'This premium mock test is not currently available.' });
+        return;
+      }
+    }
+
+    if (!isStaffRole(req.user?.role) && !(await canAccessMockTest(req.user!.id, req.user?.role, test))) {
+      res.status(403).json({
+        error: 'PLAN_REQUIRED',
+        message: 'Purchase an eligible premium plan to unlock this mock test.',
+        testId: test.id,
+        accessType: getMockAccessType(test),
+      });
+      return;
+    }
+
     const parsedQuestions = test.testQuestions.map((tq) => ({
       testQuestionId: tq.id,
       questionNumber: tq.questionNumber,
@@ -190,11 +226,6 @@ router.get('/tests/:id', async (req: Request, res: Response) => {
       contentHi: tq.question.contentHi,
       contentEn: tq.question.contentEn,
       options: JSON.parse(tq.question.optionsJson || '[]'),
-      correctAnswer: JSON.parse(tq.question.correctAnswerJson || '[]'),
-      officialAnswer: tq.question.officialAnswer,
-      tutorNoveAnswer: tq.question.tutorNoveAnswer,
-      explanationHi: tq.question.explanationHi,
-      explanationEn: tq.question.explanationEn,
       subject: tq.question.subject,
       topic: tq.question.topic,
       difficulty: tq.question.difficulty,
@@ -204,9 +235,13 @@ router.get('/tests/:id', async (req: Request, res: Response) => {
       translationLabel: tq.question.translationLabel,
     }));
 
+    // Do not return the included relation itself: it contains raw Question
+    // records (including answer-key fields) used to build the safe payload.
+    const { testQuestions: _rawTestQuestions, ...safeTest } = test;
+    res.set('Cache-Control', 'no-store, private');
     res.json({
       test: {
-        ...test,
+        ...safeTest,
         questions: parsedQuestions,
       },
     });

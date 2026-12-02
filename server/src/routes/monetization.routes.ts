@@ -1418,22 +1418,6 @@ router.post('/create-order', authenticate, async (req: Request, res: Response) =
       });
     }
 
-    // 3. Fallback: match by known alias or price
-    if (!plan && lookupKey) {
-      const lower = lookupKey.toLowerCase();
-      if (lower.includes('booster') || lower.includes('49')) {
-        plan = await prisma.subscriptionPlan.findFirst({ where: { OR: [{ code: 'PLAN_BOOSTER_1' }, { code: 'PLAN_BOOSTER_49' }, { price: 1 }, { price: 49 }] } });
-      } else if (lower.includes('pro') || lower.includes('99') || lower.includes('premium')) {
-        plan = await prisma.subscriptionPlan.findFirst({ where: { OR: [{ code: 'PLAN_PRO_99' }, { price: 99 }] } });
-      } else if (lower.includes('free') || lower.includes('starter') || lower.includes('0')) {
-        plan = await prisma.subscriptionPlan.findFirst({ where: { OR: [{ code: 'PLAN_FREE_0' }, { price: 0 }] } });
-      } else if (lower.includes('year') || lower.includes('199')) {
-        plan = await prisma.subscriptionPlan.findFirst({ where: { OR: [{ code: 'PLAN_YEARLY_199' }, { price: 199 }] } });
-      } else if (lower.includes('lifetime') || lower.includes('499')) {
-        plan = await prisma.subscriptionPlan.findFirst({ where: { OR: [{ code: 'PLAN_LIFETIME_499' }, { price: 499 }] } });
-      }
-    }
-
     // Never fabricate an unscoped plan during checkout. It would make a plan
     // visible in the wrong portal and overwrite the administrator's catalog.
     if (!plan) {
@@ -1688,6 +1672,9 @@ async function activatePaidOrder(params: {
 
     if (!currentPayment) {
       throw new Error(`Payment record ${payment.id} not found.`);
+    }
+    if (currentPayment.orderId !== cfOrderId) {
+      throw new Error('Cashfree order does not match the pending payment record.');
     }
 
     if (currentPayment.status === 'SUCCESS') {

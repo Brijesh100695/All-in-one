@@ -602,7 +602,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
             </h2>
             <p className="text-xs text-slate-300">
               {lockedTest
-                ? `You clicked on "${lockedTest.title}". Choose a plan or redeem a referral credit.`
+                ? `Purchase an eligible premium plan to unlock this mock test. "${lockedTest.title}" is currently locked.`
                 : plans.length > 0
                 ? `Choose from ${plans.map((p) => `${p.name} (${p.price === 0 ? 'Free' : `₹${p.price}`})`).join(', ')} for ${currentExamName}.`
                 : `Includes Free Starter, Booster Pack, and All-Access plans for ${currentExamName}.`}

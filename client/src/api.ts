@@ -273,8 +273,10 @@ export const api = {
     return request<{ test: any; actualQuestionsCount: number }>(`/tests/${testId}/info`);
   },
 
-  getExamTests: async (examId: string) => {
-    return request<{ tests: any[] }>(`/tests/exam/${examId}`);
+  getExamTests: async (examId: string, portalSlug?: string) => {
+    return request<{ tests: any[] }>(`/tests/exam/${examId}`, {
+      ...(portalSlug ? { headers: { 'X-Portal-Slug': portalSlug }, cache: 'no-store' } : {}),
+    });
   },
 
   getVisibleExamTests: async (examId: string, portalSlug: string) => {

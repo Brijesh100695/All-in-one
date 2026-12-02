@@ -242,7 +242,7 @@ router.get('/:testId/info', authenticate, async (req: Request, res: Response) =>
       if (!(await canAccessMockTest(req.user!.id, req.user!.role, test))) {
         res.status(403).json({
           error: 'PLAN_REQUIRED',
-          message: 'This mock test is not included in your active plan.',
+          message: 'Purchase an eligible premium plan to unlock this mock test.',
           testId: test.id,
         });
         return;
@@ -346,7 +346,7 @@ router.post('/:testId/start', authenticate, async (req: Request, res: Response) 
     if (!(await canAccessMockTest(userId, req.user!.role, test))) {
       res.status(403).json({
         error: 'PLAN_REQUIRED',
-        message: `"${test.title}" is a Premium Mock Test. Please upgrade your plan to unlock it.`,
+        message: 'Purchase an eligible premium plan to unlock this mock test.',
         testTitle: test.title,
         testId: test.id,
         accessType: getMockAccessType(test),
@@ -956,7 +956,12 @@ router.get('/attempts/:attemptId/review', authenticate, async (req: Request, res
       return;
     }
     if (!isStaffRole(req.user!.role) && !assertPortalAccess(req, res, attempt.test.exam.slug)) return;
-    if (!isStaffRole(req.user!.role) && !(await canAccessMockTest(userId, req.user!.role, attempt.test))) {
+    // A completed attempt belongs to its candidate forever.  Entitlement is
+    // required for a new/in-progress premium attempt, but expiry, revocation
+    // or a later plan archive must not expose another user's review or erase a
+    // legitimately completed result.
+    const isCompletedResult = ['COMPLETED', 'TIMED_OUT'].includes(attempt.status);
+    if (!isStaffRole(req.user!.role) && !isCompletedResult && !(await canAccessMockTest(userId, req.user!.role, attempt.test))) {
       res.status(403).json({
         error: 'PLAN_REQUIRED',
         message: 'This test result is not available because the paper is not included in your active plan.',

@@ -71,10 +71,11 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
       ]);
       if (res?.exam) {
         setExamInfo(res.exam);
-        // The server returns live papers plus an authoritative entitlement
-        // flag, so locked cards are only a UI state—not an access decision.
-        const visible = await api.getVisibleExamTests(res.exam.id, examSlug).catch(() => null);
-        setTests(visible?.tests || []);
+        // The server returns every live paper with an authoritative entitlement
+        // flag. Locked premium cards remain visible so students can choose an
+        // eligible plan; /tests/:id/start independently enforces access.
+        const catalog = await api.getExamTests(res.exam.id, examSlug).catch(() => null);
+        setTests(catalog?.tests || []);
       }
       setSubscriptionInfo(subscription);
     } catch (err) {
@@ -114,9 +115,8 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
     }
   };
 
-  // The server already omits non-entitled premium papers. Keep the same rule
-  // on the client as defence in depth so a stale response can never make a
-  // Free Starter dashboard display premium cards or premium counts.
+  // `isEntitled` is server-calculated. It only controls the card affordance;
+  // it is never trusted to grant access to the question or attempt APIs.
   const activePlans = Array.isArray(subscriptionInfo?.activePlans) ? subscriptionInfo.activePlans : [];
   const isPlanForPortal = (item: any) => !item?.plan?.examSlug || item.plan.examSlug === examSlug;
   const paidPortalPlan = activePlans.find((item: any) => (
@@ -126,9 +126,7 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
     || activePlans.find((item: any) => isPlanForPortal(item))
     || subscriptionInfo?.subscription;
   const hasPaidPortalPlan = Number(currentPortalPlan?.plan?.price || 0) > 0;
-  const catalogTests = tests.filter((test) => (
-    getAccessType(test) === 'free' || (hasPaidPortalPlan && Boolean(test.isEntitled))
-  ));
+  const catalogTests = tests;
 
   const filteredTests = catalogTests.filter((t) => {
     if (t.accessMode === 'DISABLED') return false;
@@ -168,10 +166,6 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
   const configuredPlanPapers = hasPaidPortalPlan
     ? Number(currentPortalPlan?.includedMockTestCount ?? currentPortalPlan?.plan?.testAccessLimit ?? 0)
     : 0;
-
-  useEffect(() => {
-    if (!hasPaidPortalPlan && accessFilter === 'PREMIUM') setAccessFilter('ALL');
-  }, [accessFilter, hasPaidPortalPlan]);
 
   return (
     <div className="space-y-6 pb-16">
@@ -243,7 +237,7 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
               >
                 <span>Free ({freeCount})</span>
               </button>
-              {hasPaidPortalPlan && premiumCount > 0 && (
+              {premiumCount > 0 && (
                 <button
                   onClick={() => setAccessFilter('PREMIUM')}
                   className={`px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 ${
@@ -424,7 +418,7 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
                       <>
                         {isLocked ? <Lock className="w-3.5 h-3.5 text-amber-200" /> : <Play className="w-3.5 h-3.5" />}
                         <span>
-                          {isComingSoon ? 'Coming Soon' : isLocked ? 'Unlock with Plan' : 'Start Test'}
+                          {isComingSoon ? 'Coming Soon' : isLocked ? 'Unlock Premium Test' : 'Start Test'}
                         </span>
                       </>
                     )}
@@ -508,7 +502,7 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
                       <>
                         {isLocked ? <Lock className="w-3.5 h-3.5 text-amber-200" /> : <Play className="w-3.5 h-3.5" />}
                         <span>
-                          {isComingSoon ? 'Coming Soon' : isLocked ? 'Unlock with Plan' : 'Start Test'}
+                          {isComingSoon ? 'Coming Soon' : isLocked ? 'Unlock Premium Test' : 'Start Test'}
                         </span>
                       </>
                     )}
