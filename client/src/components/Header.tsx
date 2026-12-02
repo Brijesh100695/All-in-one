@@ -207,7 +207,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-tn-border shadow-xs">
+    <header className={`sticky top-0 ${mobileMenuOpen ? 'z-[70]' : 'z-40'} bg-white/95 backdrop-blur border-b border-tn-border shadow-xs`}>
       {showStudentSidebar && (
         <aside
           id="student-sidebar"

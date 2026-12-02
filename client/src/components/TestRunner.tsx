@@ -59,6 +59,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
   const [savingHeartbeat, setSavingHeartbeat] = useState<boolean>(false);
   const [showInstructionsModal, setShowInstructionsModal] = useState<boolean>(false);
   const [showQuestionPaperModal, setShowQuestionPaperModal] = useState<boolean>(false);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   // Keep existing portals unchanged; SSC CGL explicitly requires this
   // declaration before its server-timed session can begin.
@@ -1126,6 +1127,20 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
         )}
       </div>
 
+      <div className="flex items-center justify-between border-b border-slate-300 bg-white px-3 py-2 lg:hidden">
+        <span className="text-xs font-semibold text-slate-600">Question {currentQuestionIndex + 1} of {questions.length}</span>
+        <button
+          type="button"
+          onClick={() => setMobilePaletteOpen((open) => !open)}
+          aria-expanded={mobilePaletteOpen}
+          aria-controls="cbt-question-palette"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800"
+        >
+          <Layers className="h-4 w-4 text-indigo-700" />
+          {mobilePaletteOpen ? 'Hide palette' : 'Question palette'}
+        </button>
+      </div>
+
       {/* 3. MAIN WORKSPACE: LEFT QUESTION AREA, RIGHT QUESTION PALETTE */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
         {/* Left Column: Active Question Workspace */}
@@ -1389,7 +1404,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
         </div>
 
         {/* Right Column: Question Palette */}
-        <div className="w-full max-h-[70dvh] overflow-y-auto lg:max-h-none lg:w-80 bg-white border-l border-slate-300 flex flex-col justify-between shrink-0 shadow-sm">
+        <div id="cbt-question-palette" className={`w-full max-h-[70dvh] overflow-y-auto lg:max-h-none lg:w-80 bg-white border-l border-slate-300 ${mobilePaletteOpen ? 'flex' : 'hidden'} lg:flex flex-col justify-between shrink-0 shadow-sm`}>
           {/* Palette Top: Candidate Info Card */}
           <div>
             <div className="p-3.5 bg-slate-100 border-b border-slate-300 flex items-center gap-3">
@@ -1442,11 +1457,14 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
             {/* Section Palette Header */}
             <div className="p-3 bg-slate-200 text-slate-800 font-bold text-xs border-b border-slate-300 flex items-center justify-between gap-2">
               <span>{currentSubject}</span>
-              <span className="text-[11px] font-mono text-slate-700">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-slate-700">
                 {currentSectionType === 'SECTION_A'
                   ? `Sec A (${sectionAQuestions.length} MCQ)`
                   : `Sec B (${sectionBQuestions.filter((q) => isNumericalSelected(q.questionId)).length}/${getSubjectNumericalCap(currentSubject)} Selected)`}
-              </span>
+                </span>
+                <button type="button" onClick={() => setMobilePaletteOpen(false)} className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-300 lg:hidden" aria-label="Close question palette"><X className="h-4 w-4" /></button>
+              </div>
             </div>
 
             {/* Clickable Question Number Grid */}
@@ -1463,7 +1481,10 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
                     <button
                       key={q.questionId}
                       type="button"
-                      onClick={() => selectQuestion(globalIdx)}
+                      onClick={() => {
+                        selectQuestion(globalIdx);
+                        setMobilePaletteOpen(false);
+                      }}
                       className={`h-9 ${getPaletteBadgeStyle(status, isCurrent)}`}
                       title={isNumSelected ? 'Selected toward 5 numerical attempts' : undefined}
                     >

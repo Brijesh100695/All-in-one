@@ -98,14 +98,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        <section className="grid grid-cols-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <section className="grid grid-cols-2 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           {[
             [loading || directoryError ? '—' : exams.length, 'Target Exams', 'text-slate-900'],
             [loading || directoryError ? '—' : totalTestsAvailable, 'Mock Tests', 'text-slate-900'],
             [loading || directoryError ? '—' : totalVerifiedPyqs.toLocaleString(), 'Questions', 'text-emerald-700'],
             [loading || directoryError ? '—' : categories.length, 'Categories', 'text-blue-600'],
           ].map(([value, label, colour], index) => (
-            <div key={String(label)} className={`px-1 py-2.5 text-center ${index < 3 ? 'border-r border-slate-100' : ''}`}>
+            <div key={String(label)} className={`px-3 py-3 text-center ${index % 2 === 0 ? 'border-r border-slate-100' : ''} ${index < 2 ? 'border-b border-slate-100' : ''}`}>
               <p className={`text-[17px] font-extrabold tabular-nums ${colour}`}>{value}</p>
               <p className="mt-0.5 text-[10px] font-medium leading-3 text-slate-500">{label}</p>
             </div>
@@ -121,6 +121,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <a href="#all-mobile-exams" className="shrink-0 text-xs font-semibold text-blue-600">View all <span aria-hidden="true">›</span></a>
           </div>
 
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search JEE, UPTET, NEET..."
+              className="min-h-12 w-full rounded-lg border border-slate-200 bg-white py-2 pl-10 pr-3 text-base text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-200"
+            />
+          </div>
+
           <div className="flex max-w-full gap-1.5 overflow-x-auto pb-1 scrollbar-none">
             <button onClick={() => setSelectedCategory('ALL')} className={`min-h-10 shrink-0 rounded-md px-3 text-xs font-semibold ${selectedCategory === 'ALL' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>All Exams</button>
             {categories.slice(0, 5).map((category) => (
@@ -128,22 +139,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ))}
           </div>
 
-          <div id="all-mobile-exams" className="space-y-2">
+          <div id="all-mobile-exams" className="space-y-3">
             {loading ? (
-              [1, 2, 3, 4].map((item) => <div key={item} className="h-[72px] animate-pulse rounded-lg border border-slate-200 bg-white" />)
-            ) : filteredExams.slice(0, 6).map((exam) => (
-              <button key={exam.id} type="button" onClick={() => onOpenExamPortal(exam.slug)} className="flex min-h-[76px] w-full items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-left shadow-sm transition-colors hover:border-blue-200">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-base font-extrabold text-blue-700">{exam.shortName.slice(0, 2)}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-bold text-slate-900">{exam.shortName}</span>
-                  <span className="mt-0.5 block truncate text-[11px] text-slate-500">{exam.conductingBody}</span>
-                </span>
-                <span className="shrink-0 text-right">
-                  <span className="block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">{exam.isComingSoon ? 'COMING SOON' : 'ACTIVE'}</span>
-                  <ArrowRight className="ml-auto mt-1.5 h-3.5 w-3.5 text-slate-400" />
-                </span>
-              </button>
-            ))}
+              [1, 2, 3, 4].map((item) => <div key={item} className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />)
+            ) : filteredExams.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">No examinations match your search.</div>
+            ) : filteredExams.map((exam) => {
+              const pattern = exam.patternVersions?.[0];
+              const accent = exam.accentColor || '#1D4ED8';
+              return (
+                <article key={exam.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm" style={{ borderTopWidth: '3px', borderTopColor: accent }}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{exam.category?.name || 'Examination'}</p>
+                      <h3 className="mt-1 text-base font-extrabold text-slate-900">{exam.shortName}</h3>
+                      <p className="mt-1 text-xs leading-5 text-slate-600">{exam.conductingBody}</p>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${exam.isComingSoon ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}>
+                      {exam.isComingSoon ? 'COMING SOON' : 'PORTAL ACTIVE'}
+                    </span>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-slate-600">{exam.portalHeadline || exam.description}</p>
+                  <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center">
+                    <div className="rounded-lg bg-slate-50 px-1.5 py-2"><span className="block text-[10px] text-slate-500">Tests</span><strong className="text-sm text-slate-900">{exam.actualTestsCount ?? 0}</strong></div>
+                    <div className="rounded-lg bg-slate-50 px-1.5 py-2"><span className="block text-[10px] text-slate-500">Verified PYQs</span><strong className="text-sm text-emerald-700">{(exam.totalVerifiedPYQs || 0).toLocaleString()}</strong></div>
+                    <div className="rounded-lg bg-slate-50 px-1.5 py-2"><span className="block text-[10px] text-slate-500">Duration</span><strong className="text-sm text-slate-900">{pattern?.durationMinutes ? `${pattern.durationMinutes}m` : 'Var'}</strong></div>
+                  </div>
+                  <button type="button" onClick={() => onOpenExamPortal(exam.slug)} className="mt-3 flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-sm font-semibold text-white transition-colors hover:bg-blue-600">
+                    Open {exam.shortName} Portal <ArrowRight className="h-4 w-4" />
+                  </button>
+                </article>
+              );
+            })}
           </div>
         </section>
 
