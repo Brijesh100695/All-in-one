@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prisma';
 import { authenticate } from '../middleware/auth';
-import { canAccessMockTest, consumeTestPackIfNeeded, getMockAccessType, isStaffRole } from '../test-access';
+import { canAccessMockTest, getMockAccessType, isStaffRole } from '../test-access';
 
 const router = Router();
 
@@ -393,17 +393,6 @@ router.post('/:testId/start', authenticate, async (req: Request, res: Response) 
         }
       }
 
-      // A newly started pack-based test consumes exactly one remaining unlock.
-      if (!isStaffRole(req.user?.role) && !(await consumeTestPackIfNeeded(userId, req.user?.role, test))) {
-        res.status(403).json({
-          error: 'PLAN_REQUIRED',
-          message: 'Your test pack no longer has an available premium test unlock.',
-          testId: test.id,
-          accessType: getMockAccessType(test),
-        });
-        return;
-      }
-
       // Create new attempt
       attempt = await prisma.testAttempt.create({
         data: {
@@ -503,6 +492,12 @@ router.post('/attempts/:attemptId/begin', authenticate, async (req: Request, res
     if (!attempt) return void res.status(404).json({ error: 'Active test attempt not found.' });
     if (!assertPortalAccess(req, res, attempt.test.exam.slug)) return;
     if (attempt.test.exam.slug !== 'ssc-cgl-tier1') return void res.status(400).json({ error: 'Server-armed sessions are available only for SSC CGL.' });
+    if (!(await canAccessMockTest(req.user!.id, req.user!.role, attempt.test))) {
+      return void res.status(403).json({
+        error: 'PLAN_REQUIRED',
+        message: 'Purchase an eligible premium plan to unlock this mock test.',
+      });
+    }
 
     const now = new Date();
     let confirmedAt = attempt.confirmedAt;

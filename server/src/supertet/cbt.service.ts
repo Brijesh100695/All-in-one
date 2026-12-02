@@ -523,7 +523,7 @@ export async function startOrResumeSuperTetAttempt(
 export async function beginSuperTetAttemptTimer(user: AuthUser, attemptId: string) {
   const attempt = await prisma.testAttempt.findUnique({
     where: { id: attemptId },
-    include: { test: true, exam: true },
+    include: { test: { include: { exam: true } }, exam: true },
   });
   if (!attempt || attempt.exam.slug !== SUPERTET_EXAM_SLUG) {
     throw new SuperTetHttpError(404, 'Super TET attempt not found.');
@@ -538,6 +538,7 @@ export async function beginSuperTetAttemptTimer(user: AuthUser, attemptId: strin
       attemptId: attempt.id,
     };
   }
+  await assertSuperTetStudentEligibility(user, attempt.test);
 
   const now = new Date();
   if (attempt.confirmedAt && attempt.expiresAt) {
@@ -594,7 +595,7 @@ export async function autosaveSuperTetAttempt(
 ) {
   const attempt = await prisma.testAttempt.findUnique({
     where: { id: attemptId },
-    include: { exam: true, test: true },
+    include: { exam: true, test: { include: { exam: true } } },
   });
   if (!attempt || attempt.exam.slug !== SUPERTET_EXAM_SLUG) {
     throw new SuperTetHttpError(404, 'Attempt not found.');
@@ -611,6 +612,7 @@ export async function autosaveSuperTetAttempt(
       serverNow: new Date().toISOString(),
     };
   }
+  await assertSuperTetStudentEligibility(user, attempt.test);
 
   const normalizedIncoming = normalizeResponses(payload.responses);
   const stored = normalizeResponses(safeParseJson(attempt.responsesJson, []));
@@ -679,13 +681,16 @@ export async function submitSuperTetAttempt(
 ) {
   const attempt = await prisma.testAttempt.findUnique({
     where: { id: attemptId },
-    include: { exam: true },
+    include: { exam: true, test: { include: { exam: true } } },
   });
   if (!attempt || attempt.exam.slug !== SUPERTET_EXAM_SLUG) {
     throw new SuperTetHttpError(404, 'Attempt not found.');
   }
   if (attempt.userId !== user.id) {
     throw new SuperTetHttpError(403, 'Unauthorized.');
+  }
+  if (attempt.status === 'IN_PROGRESS') {
+    await assertSuperTetStudentEligibility(user, attempt.test);
   }
 
   const normalizedIncoming = normalizeResponses(payload.responses);

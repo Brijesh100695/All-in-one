@@ -395,13 +395,13 @@ export const App: React.FC = () => {
   };
 
   const handleStartExam = async (testId: string, forceUptet?: boolean) => {
-    setActiveTestId(testId);
-    setSubmittedAttemptId(null);
-    if (forceUptet !== undefined) {
-      setIsUptetTest(forceUptet);
-    } else {
-      try {
-        const info = await api.getTestInfo(testId);
+    try {
+      // The API performs the authoritative entitlement check. Do not render a
+      // runner first and then discover that this premium paper is locked.
+      const info = await api.getTestInfo(testId);
+      if (forceUptet !== undefined) {
+        setIsUptetTest(forceUptet);
+      } else {
         if (String((info?.test as any)?.accessType || (info?.test as any)?.accessLevel || '').toLowerCase() === 'free') {
           trackEvent('free_mock_test_start', { exam: (info?.test?.exam as any)?.slug || selectedExamSlug });
         }
@@ -415,12 +415,15 @@ export const App: React.FC = () => {
           (info?.test as any)?.paperType
         );
         setIsUptetTest(isUp);
-      } catch {
-        setIsUptetTest(false);
       }
+      setActiveTestId(testId);
+      setSubmittedAttemptId(null);
+      setActiveTab('test');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error: any) {
+      const message = error?.message || 'Purchase an eligible premium plan to unlock this mock test.';
+      showToast(message);
     }
-    setActiveTab('test');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleStartLiveExam = async (scheduleId: string, testId: string, isUptetOrSuperTet: boolean) => {

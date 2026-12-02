@@ -68,8 +68,8 @@ const subscription = (plan = paidPlan(), payment = verifiedPayment()) => ({
   payment,
 });
 
-async function decisionFor(test, subscriptions = []) {
-  state.entitlements = [];
+async function decisionFor(test, subscriptions = [], entitlements = []) {
+  state.entitlements = entitlements;
   state.subscriptions = subscriptions;
   return getMockAccessDecision('student-1', 'STUDENT', test);
 }
@@ -77,12 +77,20 @@ async function decisionFor(test, subscriptions = []) {
 async function main() {
   assert.equal(getMockAccessType({ accessType: 'PREMIUM' }), 'premium');
   assert.equal(getMockAccessType({ accessLevel: 'paid' }), 'premium');
+  assert.equal(getMockAccessType({}), 'premium', 'missing access configuration fails closed');
+  assert.equal(getMockAccessType({ accessType: 'unknown', accessLevel: 'FREE', accessMode: 'FREE' }), 'premium', 'invalid canonical access configuration fails closed');
+  assert.equal(getMockAccessType({ accessLevel: 'FREE', accessMode: 'FREE' }), 'free', 'explicit legacy FREE configuration remains available');
+  assert.equal(getMockAccessType({ accessType: 'free', accessLevel: 'PREMIUM' }), 'premium', 'conflicting access configuration fails closed');
   assert.equal((await decisionFor(freeTest)).allowed, true, 'authenticated students can start free tests without a subscription');
 
   assert.equal((await decisionFor(premiumTest)).allowed, false, 'new student cannot open premium test');
+  assert.equal((await decisionFor(premiumTest, [], [{ planCode: 'TEST_PURCHASE', source: 'TEST_PURCHASE' }])).allowed, false, 'direct test purchase record cannot bypass a verified paid subscription');
+  assert.equal((await decisionFor(premiumTest, [], [{ planCode: 'ADMIN_GRANT', source: 'ADMIN_GRANT' }])).allowed, false, 'admin grant record cannot bypass a verified paid subscription');
+  assert.equal((await decisionFor(premiumTest, [], [{ planCode: 'REFERRAL_CREDIT', source: 'REFERRAL_CREDIT' }])).allowed, false, 'referral credit record cannot bypass a verified paid subscription');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ id: 'free-plan', code: 'PLAN_JEE_FREE_0', price: 0 }), verifiedPayment({ planId: 'free-plan', amount: 0 }))])).allowed, false, 'Free Starter subscription cannot unlock premium papers');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ status: 'PENDING' }))])).allowed, false, 'pending payment cannot unlock');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ status: 'FAILED' }))])).allowed, false, 'failed payment cannot unlock');
+  assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ refundStatus: 'SUCCESS' }))])).allowed, false, 'refunded payment cannot unlock');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ planId: 'other-plan' }))])).allowed, false, 'payment must belong to the purchased plan');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan(), verifiedPayment({ userId: 'student-2' }))])).allowed, false, 'payment must belong to the authenticated student');
   assert.equal((await decisionFor(premiumTest, [subscription(paidPlan({ examSlug: 'neet-ug' }))])).allowed, false, 'a plan cannot unlock a paper from another examination portal');
@@ -92,6 +100,7 @@ async function main() {
   assert.equal(entitled.allowed, true, 'verified paid plan unlocks assigned test');
   assert.equal(entitled.reason, 'PLAN_INCLUDED');
   assert.equal((await decisionFor(otherPremiumTest, [subscription()])).allowed, false, 'unassigned premium test stays locked');
+  assert.equal((await getMockAccessDecision('staff-1', 'ADMIN', premiumTest)).allowed, true, 'database-authorized staff preview remains separate from student access');
 
   const standardIds = ['test-included', ...Array.from({ length: 14 }, (_, index) => `standard-${index + 2}`)];
   const standardPlan = paidPlan({ id: 'plan-15', code: 'PLAN_STANDARD_49', testAccessLimit: 15, includedMockTestsJson: JSON.stringify(standardIds) });

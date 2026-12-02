@@ -43,9 +43,12 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
     const accessType = String(test.accessType || '').toLowerCase();
     const accessLevel = String(test.accessLevel || '').toLowerCase();
     const accessMode = String(test.accessMode || '').toLowerCase();
-    return accessType === 'premium' || ['premium', 'paid'].includes(accessLevel) || ['premium', 'paid'].includes(accessMode)
-      ? 'premium'
-      : 'free';
+    const hasPremiumValue = [accessType, accessLevel, accessMode].some((value) => ['premium', 'paid'].includes(value));
+    if (hasPremiumValue) return 'premium';
+    if (accessType === 'free') {
+      return (!accessLevel || accessLevel === 'free') && (!accessMode || accessMode === 'free') ? 'free' : 'premium';
+    }
+    return !accessType && accessLevel === 'free' && accessMode === 'free' ? 'free' : 'premium';
   };
 
   useEffect(() => {
@@ -86,14 +89,12 @@ export const MockTestLibrary: React.FC<MockTestLibraryProps> = ({
   };
 
   const handleTestClick = async (test: any) => {
-    const isFreeTest = getAccessType(test) === 'free';
-
     if (test.accessMode === 'COMING_SOON') {
       alert('This mock test is scheduled to be released soon! Please check back shortly.');
       return;
     }
 
-    if (isFreeTest) {
+    if (test.isEntitled === true) {
       onStartExam(test.id);
       return;
     }

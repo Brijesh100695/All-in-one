@@ -1036,7 +1036,7 @@ router.get('/test-entitlement/:testId', authenticate, async (req: Request, res: 
         accessMode: 'PREMIUM',
         accessLevel: 'PREMIUM',
         accessType,
-        reason: accessDecision.reason === 'PLAN_INCLUDED' ? 'Included in Your Plan' : 'Active premium subscription or test entitlement',
+        reason: accessDecision.reason === 'PLAN_INCLUDED' ? 'Included in Your Plan' : 'Verified active subscription',
         planCode: accessDecision.planCode,
         testsRemainingInPack: accessDecision.testsRemaining ?? null,
       });
@@ -1053,28 +1053,6 @@ router.get('/test-entitlement/:testId', authenticate, async (req: Request, res: 
       include: { plan: true },
       orderBy: { createdAt: 'desc' },
     });
-
-    const isPaidSub = Boolean(
-      activeSub &&
-      activeSub.plan &&
-      activeSub.plan.price > 0 &&
-      !activeSub.plan.code.includes('FREE')
-    );
-
-    // Check if test pack / booster has remaining unlocks
-    const isBoosterPack = Boolean(
-      isPaidSub &&
-      activeSub &&
-      (activeSub.plan.code === 'PLAN_BOOSTER_49' || activeSub.plan.code === 'TEST_PACK_99' || activeSub.plan.code.includes('BOOSTER'))
-    );
-    const canUnlockWithPack = Boolean(isBoosterPack && (activeSub?.testsRemaining ?? 0) > 0);
-
-    // Check referral credits
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { referralCredits: true },
-    });
-    const canRedeemCredit = (user?.referralCredits || 0) > 0;
 
     // Calculate effective discounted price if promotional offer is active
     const basePricePaise = storedPaise(test);
@@ -1095,11 +1073,13 @@ router.get('/test-entitlement/:testId', authenticate, async (req: Request, res: 
       originalPrice: test.originalPrice || test.price,
       discountPct: test.discountPct || 0,
       offerExpiresAt: test.offerExpiresAt,
-      reason: 'Payment or active subscription required to unlock this test',
-      canUnlockWithPack,
+      reason: 'Purchase an eligible premium plan to unlock this test',
+      // Premium papers are selected explicitly in a paid plan. Referral
+      // credits and open-ended pack counters are not entitlement sources.
+      canUnlockWithPack: false,
       testsRemainingInPack: activeSub?.testsRemaining || 0,
-      canRedeemCredit,
-      referralCredits: user?.referralCredits || 0,
+      canRedeemCredit: false,
+      referralCredits: 0,
     });
   } catch (error) {
     console.error('Entitlement check error:', error);
@@ -1201,6 +1181,12 @@ router.post('/create-order', authenticate, async (req: Request, res: Response) =
         });
         return;
       }
+
+      res.status(400).json({
+        error: 'PLAN_REQUIRED',
+        message: 'Premium mock tests are available only through an eligible exam subscription plan.',
+      });
+      return;
 
       // Server-side price calculation
       const basePricePaise = storedPaise(test);
@@ -2202,8 +2188,8 @@ router.get('/referral/me', authenticate, async (req: Request, res: Response) => 
       successfulReferralsCount: referrals.length,
       referrals,
       creditRules: {
-        rewardPerReferral: '1 Free Premium Mock Test Credit',
-        redemptionRate: '1 Credit = 1 Official Shift Mock Paper Unlock',
+        rewardPerReferral: 'Referral credits are retained for account rewards.',
+        redemptionRate: 'Referral credits do not unlock premium mock tests.',
       },
     });
   } catch (error) {
@@ -2212,55 +2198,13 @@ router.get('/referral/me', authenticate, async (req: Request, res: Response) => 
   }
 });
 
-// Redeem 1 referral credit to unlock a premium mock test
+// Referral credits must never create a premium test entitlement. Retain
+// existing balances for account rewards, but fail closed for exam access.
 router.post('/referral/redeem', authenticate, async (req: Request, res: Response) => {
   try {
-    const { testId } = req.body;
-    const userId = req.user!.id;
-
-    if (!testId) {
-      res.status(400).json({ error: 'testId is required.' });
-      return;
-    }
-
-    const [user, test] = await Promise.all([
-      prisma.user.findUnique({ where: { id: userId } }),
-      prisma.test.findUnique({ where: { id: testId } }),
-    ]);
-
-    if (!user || user.referralCredits < 1) {
-      res.status(403).json({
-        error: 'INSUFFICIENT_CREDITS',
-        message: 'You have 0 referral credits. Share your link with friends to earn free test credits!',
-      });
-      return;
-    }
-
-    if (!test) {
-      res.status(404).json({ error: 'Mock test not found.' });
-      return;
-    }
-
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: userId },
-        data: { referralCredits: user.referralCredits - 1 },
-      }),
-      prisma.entitlement.create({
-        data: {
-          userId,
-          testId,
-          planCode: 'REFERRAL_REWARD',
-          source: 'REFERRAL_CREDIT',
-          expiresAt: null,
-        },
-      }),
-    ]);
-
-    res.json({
-      success: true,
-      message: `Successfully unlocked "${test.title}" using 1 referral credit!`,
-      remainingCredits: user.referralCredits - 1,
+    res.status(403).json({
+      error: 'PLAN_REQUIRED',
+      message: 'Referral credits cannot unlock premium mock tests. Purchase an eligible premium plan instead.',
     });
   } catch (error) {
     console.error('Referral redemption error:', error);

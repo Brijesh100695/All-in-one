@@ -6,7 +6,7 @@ import { Exam, User } from '../types';
 type Paper = {
   id: string; title: string; cycleYear?: number | null; actualExamDate?: string | null; examShift?: string | null;
   paperType?: string | null; totalQuestions: number; totalMarks: number; durationMinutes: number; accessType?: string;
-  isBilingual: boolean; sourceReference?: string | null; verificationStatus?: string | null; answerKeyStatus?: string | null;
+  isBilingual: boolean; sourceReference?: string | null; verificationStatus?: string | null; answerKeyStatus?: string | null; isEntitled?: boolean;
 };
 type Availability = { targetPapers: number; verifiedPapers: number; shortfall: number; totalVerifiedQuestions: number; freePapers: number; premiumPapers: number; byYear: Array<{ year: number; verifiedPapers: number; status: string }>; tierCounts: Record<string, number>; sources: Array<{ title: string; url: string; type: string }>; note: string };
 
@@ -38,7 +38,7 @@ export function SscCglPortal({ exam, currentUser, language, onStartExam, onOpenP
   const years = useMemo(() => Array.from({ length: 26 }, (_, n) => 2025 - n), []);
 
   const openPaper = (paper: Paper) => {
-    if ((paper.accessType || 'free').toLowerCase() === 'premium') onOpenPricingModal({ id: paper.id, title: paper.title }, 'ssc-cgl-tier1');
+    if ((paper.accessType || 'free').toLowerCase() === 'premium' && !paper.isEntitled) onOpenPricingModal({ id: paper.id, title: paper.title }, 'ssc-cgl-tier1');
     else onStartExam(paper.id);
   };
   return <div className="max-w-7xl mx-auto space-y-6 pb-16">

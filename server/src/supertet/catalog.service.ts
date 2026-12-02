@@ -1,6 +1,6 @@
 import { prisma } from '../prisma';
 import { AuthUser } from '../middleware/auth';
-import { getMockAccessDecision, getMockAccessType, parseIncludedMockTestIds } from '../test-access';
+import { getMockAccessDecision, getMockAccessType } from '../test-access';
 import {
   SUPERTET_DIFFICULTY_TIERS,
   SUPERTET_EXAM_SLUG,
@@ -85,13 +85,16 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
       difficultyTier: true,
       premiumLabel: true,
       createdAt: true,
+      exam: { select: { slug: true } },
       _count: {
         select: { testQuestions: true, attempts: true },
       },
     },
   });
 
-  // Load user's attempts, subscriptions, and entitlements cleanly in 3 batch queries (no N+1)
+  // Attempts are read in one batch. Entitlement decisions below intentionally
+  // reuse the shared server-side policy rather than recreating a looser local
+  // subscription/entitlement rule for this portal.
   const testIds = tests.map((t) => t.id);
   const attemptsByTestId = new Map<
     string,
@@ -109,12 +112,8 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
     }
   >();
 
-  let userSubscriptions: any[] = [];
-  let userEntitlements: Set<string> = new Set();
-
   if (user) {
-    const [userAttempts, subs, entitlements] = await Promise.all([
-      prisma.testAttempt.findMany({
+    const userAttempts = await prisma.testAttempt.findMany({
         where: { userId: user.id, examId: exam.id, testId: { in: testIds } },
         orderBy: { createdAt: 'desc' },
         select: {
@@ -128,30 +127,7 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
           confirmedAt: true,
           expiresAt: true,
         },
-      }),
-      prisma.subscription.findMany({
-        where: {
-          userId: user.id,
-          status: 'ACTIVE',
-          OR: [{ endDate: null }, { endDate: { gt: now } }],
-        },
-        include: { plan: true },
-      }),
-      prisma.entitlement.findMany({
-        where: {
-          userId: user.id,
-          isActive: true,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-        },
-      }),
-    ]);
-
-    userSubscriptions = subs;
-    userEntitlements = new Set(entitlements.filter((e) => e.testId).map((e) => e.testId!));
-    const hasGlobalEntitlement = entitlements.some((e) => e.testId === null);
-    if (hasGlobalEntitlement) {
-      for (const tid of testIds) userEntitlements.add(tid);
-    }
+      });
 
     for (const att of userAttempts) {
       const existing = attemptsByTestId.get(att.testId);
@@ -177,33 +153,21 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
     }
   }
 
-  // Enrich each test using identical logic to test-access.ts
-  const isAdmin = user?.role === 'ADMIN';
-  const enriched = tests.map((t) => {
+  // Every visible entitlement is computed by the same subscription-only
+  // policy that guards question delivery and attempt lifecycle routes.
+  const enriched = await Promise.all(tests.map(async (t) => {
     const resolvedAccessType = getMockAccessType(t);
-    let isEntitled = resolvedAccessType === 'free' || isAdmin;
-    let accessReason = isEntitled ? (isAdmin ? 'Admin access' : 'Free mock test') : 'Requires Super TET plan';
-    let unlockedViaPlan: string | null = null;
-
-    if (!isEntitled && user) {
-      if (userEntitlements.has(t.id)) {
-        isEntitled = true;
-        accessReason = 'Unlocked via entitlement';
-      } else {
-        for (const sub of userSubscriptions) {
-          const plan = sub.plan;
-          if (!plan) continue;
-          if (plan.examSlug && plan.examSlug !== SUPERTET_EXAM_SLUG) continue;
-          const included = parseIncludedMockTestIds(plan.includedMockTestsJson);
-          if (included.includes(t.id)) {
-            isEntitled = true;
-            accessReason = `Unlocked via ${plan.name}`;
-            unlockedViaPlan = plan.name;
-            break;
-          }
-        }
-      }
-    }
+    const decision = user ? await getMockAccessDecision(user.id, user.role, t) : null;
+    const isEntitled = decision?.allowed ?? resolvedAccessType === 'free';
+    const reason = decision?.reason ?? (resolvedAccessType === 'free' ? 'FREE' : 'LOCKED');
+    const accessReason = reason === 'FREE'
+      ? 'Free mock test'
+      : reason === 'STAFF'
+      ? 'Staff preview'
+      : reason === 'PLAN_INCLUDED'
+      ? 'Included in your verified plan'
+      : 'Requires Super TET plan';
+    const unlockedViaPlan = decision?.planCode || null;
 
     const attemptSummary = attemptsByTestId.get(t.id) || null;
     const myAttemptStatus = !attemptSummary
@@ -223,7 +187,7 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
       myAttemptStatus,
       myAttempt: attemptSummary,
     };
-  });
+  }));
 
   // Compute summary stats before filter
   const tierCounts: Record<string, number> = {};
@@ -340,7 +304,7 @@ export async function getSuperTetCatalog(user: AuthUser | undefined, filters: Ca
 }
 
 export async function verifySingleTestEntitlement(user: AuthUser, testId: string) {
-  const test = await prisma.test.findUnique({ where: { id: testId } });
+  const test = await prisma.test.findUnique({ where: { id: testId }, include: { exam: { select: { slug: true } } } });
   if (!test) return null;
   return getMockAccessDecision(user.id, user.role, test);
 }

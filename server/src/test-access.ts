@@ -2,7 +2,7 @@ import { prisma } from './prisma';
 
 export type MockAccessType = 'free' | 'premium';
 
-type AccessControlledTest = {
+export type AccessControlledTest = {
   id: string;
   accessType?: string | null;
   accessLevel?: string | null;
@@ -45,6 +45,10 @@ export function includedTestIds(plan: Pick<AccessPlan, 'includedMockTestsJson'>)
   return jsonStringList(plan.includedMockTestsJson);
 }
 
+// Retained as a named alias for existing Super TET administration/catalog
+// modules. It has the same strict parsing behaviour as the shared policy.
+export const parseIncludedMockTestIds = includedTestIds;
+
 /** True only when this plan's saved portal and test selection include the test. */
 export function planAppliesToTest(plan: AccessPlan, test: AccessControlledTest): boolean {
   const selectedTests = includedTestIds(plan);
@@ -58,12 +62,33 @@ export function planAppliesToTest(plan: AccessPlan, test: AccessControlledTest):
   return selectedTests.includes(test.id);
 }
 
-/** The new access_type is authoritative; old columns only preserve old records. */
+/**
+ * Resolve the persisted access configuration without making an unsafe default.
+ *
+ * A missing or unrecognised value must never turn protected content into a
+ * free paper. Older records can still be explicitly FREE when both legacy
+ * fields say FREE; this preserves administrator-configured free papers while
+ * treating incomplete and conflicting rows as premium until corrected.
+ */
 export function getMockAccessType(test: AccessControlledTest): MockAccessType {
-  if (String(test.accessType || '').toLowerCase() === 'premium') return 'premium';
-  if (['premium', 'paid'].includes(String(test.accessLevel || '').toLowerCase())) return 'premium';
-  if (['premium', 'paid'].includes(String(test.accessMode || '').toLowerCase())) return 'premium';
-  return 'free';
+  const accessType = String(test.accessType || '').trim().toLowerCase();
+  const accessLevel = String(test.accessLevel || '').trim().toLowerCase();
+  const accessMode = String(test.accessMode || '').trim().toLowerCase();
+  const isPremiumValue = (value: string) => value === 'premium' || value === 'paid';
+  const isFreeValue = (value: string) => value === 'free';
+
+  if (isPremiumValue(accessType) || isPremiumValue(accessLevel) || isPremiumValue(accessMode)) return 'premium';
+  if (accessType === 'free') {
+    // A canonical FREE value can be trusted only when legacy fields do not
+    // contradict it. Empty legacy columns are expected on newer records.
+    return (!accessLevel || isFreeValue(accessLevel)) && (!accessMode || isFreeValue(accessMode))
+      ? 'free'
+      : 'premium';
+  }
+  // Pre-accessType records are free only when both legacy fields explicitly
+  // agree. Every other missing, invalid, or conflicting configuration fails
+  // closed as premium.
+  return !accessType && isFreeValue(accessLevel) && isFreeValue(accessMode) ? 'free' : 'premium';
 }
 
 export function isStaffRole(role?: string): boolean {
@@ -72,7 +97,7 @@ export function isStaffRole(role?: string): boolean {
 
 export type MockAccessDecision = {
   allowed: boolean;
-  reason: 'FREE' | 'STAFF' | 'DIRECT_ENTITLEMENT' | 'PLAN_INCLUDED' | 'PLAN_LIMIT_AVAILABLE' | 'LOCKED';
+  reason: 'FREE' | 'STAFF' | 'PLAN_INCLUDED' | 'LOCKED';
   subscriptionId?: string;
   planCode?: string;
   testsRemaining?: number | null;
@@ -80,8 +105,11 @@ export type MockAccessDecision = {
 
 /**
  * Server-side source of truth. It evaluates every active subscription so a
- * student can own separate packs for separate exam portals. Null/global
- * entitlements are never trusted by themselves because they carry no scope.
+ * student can own separate plans for separate exam portals. Normal student
+ * access deliberately ignores legacy/direct Entitlement records: only a
+ * verified paid Subscription with an explicit saved test mapping can unlock a
+ * premium paper. Staff preview remains role-gated by the database-backed
+ * authentication middleware and is never inferred from browser state.
  */
 export async function getMockAccessDecision(
   userId: string,
@@ -92,12 +120,7 @@ export async function getMockAccessDecision(
   if (isStaffRole(role)) return { allowed: true, reason: 'STAFF' };
 
   const now = new Date();
-  const [directEntitlements, activeSubscriptions] = await Promise.all([
-    prisma.entitlement.findMany({
-      where: { userId, testId: test.id, isActive: true, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
-      select: { planCode: true, source: true },
-    }),
-    prisma.subscription.findMany({
+  const activeSubscriptions = await prisma.subscription.findMany({
       where: {
         userId,
         status: 'ACTIVE',
@@ -117,18 +140,13 @@ export async function getMockAccessDecision(
             currency: true,
             orderId: true,
             paymentId: true,
+            refundStatus: true,
+            refundedAt: true,
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
-    }),
-  ]);
-
-  // Individually purchased, admin-granted and referral test access is always
-  // specific to this test. Plan entitlements must still pass plan scope below.
-  if (directEntitlements.some((e) => ['TEST_PURCHASE', 'TEST_PACK', 'REFERRAL_CREDIT', 'ADMIN_GRANT'].includes(e.planCode) || ['TEST_PURCHASE', 'TEST_PACK', 'REFERRAL_CREDIT', 'ADMIN_GRANT'].includes(e.source))) {
-    return { allowed: true, reason: 'DIRECT_ENTITLEMENT' };
-  }
+    orderBy: { createdAt: 'desc' },
+  });
 
   for (const subscription of activeSubscriptions) {
     const plan = subscription.plan;
@@ -147,7 +165,9 @@ export async function getMockAccessDecision(
       && Number(payment.amount) > 0
       && payment.orderId
       && payment.paymentId
-      && String(payment.currency || '').toUpperCase() === String(plan.currency || 'INR').toUpperCase(),
+      && String(payment.currency || '').toUpperCase() === String(plan.currency || 'INR').toUpperCase()
+      && !payment.refundStatus
+      && !payment.refundedAt,
     );
     if (!isVerifiedPlanPayment) continue;
     // Explicit assignments are available immediately. An assigned 5-test
@@ -164,34 +184,4 @@ export async function getMockAccessDecision(
 
 export async function canAccessMockTest(userId: string, role: string | undefined, test: AccessControlledTest): Promise<boolean> {
   return (await getMockAccessDecision(userId, role, test)).allowed;
-}
-
-/** Consume an open-ended pack slot exactly once. Fixed assigned packs do not consume slots. */
-export async function consumeTestPackIfNeeded(userId: string, role: string | undefined, test: AccessControlledTest): Promise<boolean> {
-  if (getMockAccessType(test) !== 'premium' || isStaffRole(role)) return true;
-  const decision = await getMockAccessDecision(userId, role, test);
-  if (!decision.allowed) return false;
-  if (decision.reason !== 'PLAN_LIMIT_AVAILABLE' || !decision.subscriptionId) return true;
-
-  const consumed = await prisma.subscription.updateMany({
-    where: { id: decision.subscriptionId, status: 'ACTIVE', testsRemaining: { gt: 0 } },
-    data: { testsRemaining: { decrement: 1 } },
-  });
-  if (consumed.count !== 1) return false;
-
-  const consumedSubscription = await prisma.subscription.findUnique({
-    where: { id: decision.subscriptionId },
-    select: { endDate: true },
-  });
-  await prisma.entitlement.create({
-    data: {
-      id: `pack_${decision.subscriptionId}_${test.id}`,
-      userId,
-      testId: test.id,
-      planCode: decision.planCode || 'TEST_PACK',
-      source: 'TEST_PACK',
-      expiresAt: consumedSubscription?.endDate || null,
-    },
-  });
-  return true;
 }
