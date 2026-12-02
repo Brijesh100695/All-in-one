@@ -1,6 +1,15 @@
 {
   "headers": [
     {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {
@@ -11,6 +20,13 @@
     }
   ],
   "rewrites": [
+    { "source": "/jee-main/mock-tests", "destination": "/seo/jee-main-mock-tests.html" },
+    { "source": "/neet/mock-tests", "destination": "/seo/neet-mock-tests.html" },
+    { "source": "/super-tet/mock-tests", "destination": "/seo/super-tet-mock-tests.html" },
+    { "source": "/uptet/mock-tests", "destination": "/seo/uptet-mock-tests.html" },
+    { "source": "/upsc/mock-tests", "destination": "/seo/upsc-mock-tests.html" },
+    { "source": "/gate-cs/mock-tests", "destination": "/seo/gate-cs-mock-tests.html" },
+    { "source": "/ssc-cgl/mock-tests", "destination": "/seo/ssc-cgl-mock-tests.html" },
     {
       "source": "/api/:path*",
       "destination": "https://all-in-one-japb.onrender.com/api/:path*"

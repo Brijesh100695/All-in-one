@@ -25,6 +25,8 @@ import { ExamPortalView } from './components/ExamPortalView';
 import { StudentLiveTests } from './components/StudentLiveTests';
 import { User, UserRole } from './types';
 import { api, getStoredToken } from './api';
+import { trackEvent, trackPageView } from './analytics';
+import { updateSpaSeo } from './seo';
 
 const getInitialTab = (): NavTab => {
   try {
@@ -104,6 +106,19 @@ export const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('student_sidebar_collapsed', String(studentSidebarCollapsed));
   }, [studentSidebarCollapsed]);
+
+  useEffect(() => {
+    const isPrivate = Boolean(currentUser) || activeTab === 'control-center' || activeTab === 'admin' || activeTab === 'test' || activeTab === 'select-exam';
+    const isAuth = isAuthModalOpen;
+    updateSpaSeo({
+      title: isAuth ? 'Sign in or Register | All in One CBT Station' : 'All in One CBT Station | Free Online Mock Tests, PYQs & CBT Exam Practice',
+      description: isAuth
+        ? 'Access your All in One CBT Station preparation workspace.'
+        : 'Prepare for competitive examinations with CBT mock tests, previous year questions and exam-focused practice.',
+      noindex: isPrivate || isAuth,
+    });
+    trackPageView(`${window.location.pathname}${window.location.hash}`);
+  }, [activeTab, currentUser, isAuthModalOpen]);
 
   useEffect(() => {
     initAuth();
@@ -327,6 +342,7 @@ export const App: React.FC = () => {
   const handleAuthSuccess = (user: User, requiresExamSelection?: boolean) => {
     setCurrentUser(user);
     setIsAuthModalOpen(false);
+    trackEvent(authModalMode === 'register' ? 'registration_complete' : 'login_success', { role: user.role });
 
     // Persist session & user details in localStorage for client RBAC
     try {
@@ -386,6 +402,9 @@ export const App: React.FC = () => {
     } else {
       try {
         const info = await api.getTestInfo(testId);
+        if (String((info?.test as any)?.accessType || (info?.test as any)?.accessLevel || '').toLowerCase() === 'free') {
+          trackEvent('free_mock_test_start', { exam: (info?.test?.exam as any)?.slug || selectedExamSlug });
+        }
         const titleUp = info?.test?.title?.toUpperCase() || '';
         const slug = (info?.test?.exam as any)?.slug;
         const isUp = Boolean(
@@ -419,6 +438,7 @@ export const App: React.FC = () => {
   };
 
   const handleFinishTest = (attemptId: string) => {
+    trackEvent('mock_test_complete', { exam: selectedExamSlug });
     setSubmittedAttemptId(attemptId);
     setActiveTestId(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -453,6 +473,7 @@ export const App: React.FC = () => {
 
   const openExamPortal = (slug: string) => {
     const cleanSlug = slug.trim().toLowerCase();
+    trackEvent('exam_portal_view', { exam: cleanSlug });
     if (!currentUser) {
       openLoginForExam(cleanSlug);
       return;
@@ -467,6 +488,7 @@ export const App: React.FC = () => {
 
   // Strictly bind pricing plans to the user's logged-in/target exam or active exam portal
   const handleOpenPricing = (lockedTest?: { id: string; title: string } | null, examSlug?: string) => {
+    trackEvent('plan_view', { exam: examSlug || currentUser?.targetExamId || selectedExamSlug });
     if (!currentUser) {
       showToast('Please sign in or register to view exam-specific subscription plans.');
       openAuthPage('login');
@@ -486,6 +508,7 @@ export const App: React.FC = () => {
   };
 
   const handlePaymentSuccess = async (payment: any) => {
+    trackEvent('premium_purchase_success', { exam: payment?.examSlug || currentUser?.targetExamId || selectedExamSlug });
     showToast(`Payment verified! Subscription activated for ${currentUser?.targetExamId?.toUpperCase() || 'your exam'}.`);
     try {
       const res = await api.getCurrentUser();

@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /control-center
+Disallow: /dashboard
+Disallow: /student/
+Disallow: /login
+Disallow: /register
+Disallow: /select-exam
+
+Sitemap: https://all-in-one-git-main-brijesh17.vercel.app/sitemap.xml

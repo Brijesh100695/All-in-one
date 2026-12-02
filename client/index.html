@@ -2,31 +2,35 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <meta http-equiv="Pragma" content="no-cache" />
-    <meta http-equiv="Expires" content="0" />
-    <script>
-      // Clear any legacy Service Workers or caches from previous projects on this port
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then(function(registrations) {
-          for (let reg of registrations) {
-            reg.unregister();
-          }
-        });
-      }
-      if ('caches' in window) {
-        caches.keys().then(function(names) {
-          for (let name of names) {
-            caches.delete(name);
-          }
-        });
+    <link rel="icon" type="image/jpeg" href="/logo.jpg" />
+    <link rel="apple-touch-icon" href="/logo.jpg" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="canonical" href="https://all-in-one-git-main-brijesh17.vercel.app/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="google-site-verification" content="fdJLITkEZm7-5_Sh1wbqYxFOtezO3985dQZxdi4xOJg" />
+    <meta name="theme-color" content="#111B35" />
+    <meta name="robots" content="index,follow" />
+    <title>All in One CBT Station | Free Online Mock Tests, PYQs &amp; CBT Exam Practice</title>
+    <meta name="description" content="Prepare for JEE Main, NEET, UPTET, SUPER TET, UPSC, GATE and SSC examinations with online CBT mock tests, previous year questions and exam-focused practice on All in One CBT Station." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="All in One CBT Station" />
+    <meta property="og:title" content="All in One CBT Station | Free Online Mock Tests, PYQs &amp; CBT Exam Practice" />
+    <meta property="og:description" content="Online CBT mock tests, previous year questions and exam-focused practice for India's competitive examinations." />
+    <meta property="og:url" content="https://all-in-one-git-main-brijesh17.vercel.app/" />
+    <meta property="og:image" content="https://all-in-one-git-main-brijesh17.vercel.app/logo.jpg" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="All in One CBT Station" />
+    <meta name="twitter:description" content="Online CBT mock tests, PYQs and exam-focused practice." />
+    <meta name="twitter:image" content="https://all-in-one-git-main-brijesh17.vercel.app/logo.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "All in One CBT Station",
+        "url": "https://all-in-one-git-main-brijesh17.vercel.app/",
+        "description": "Online CBT mock tests, previous year questions and exam-focused practice for competitive examinations in India."
       }
     </script>
-    <link rel="icon" type="image/jpeg" href="/logo.jpg" />
-    <link rel="manifest" href="/manifest.json" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>All in One — Competitive & Teaching CBT Portal</title>
-    <meta name="description" content="All in One: Authentic Computer-Based Test (CBT) simulator and Previous Year Question library for JEE Main, UPTET, SUPER TET, NEET & competitive exams." />
     <!-- Google Identity Services (GIS) Official SDK -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
