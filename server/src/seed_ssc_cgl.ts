@@ -80,7 +80,7 @@ async function main() {
   const verifiedPapers = await prisma.test.count({
     where: { examId: exam.id, type: 'PREVIOUS_YEAR_PAPER', isSourceVerified: true, verificationStatus: 'VERIFIED_OFFICIAL', answerKeyStatus: 'OFFICIAL_KEY_VERIFIED' },
   });
-  console.log(JSON.stringify({ exam: SSC_CGL_SLUG, verifiedPapers, targetPapers: 100, shortfall: Math.max(0, 100 - verifiedPapers), verifiedQuestionCount }, null, 2));
+  console.log(JSON.stringify({ exam: SSC_CGL_SLUG, verifiedPapers, verifiedQuestionCount, availabilityLedgerYears: 26 }, null, 2));
 }
 
 main().catch((error) => {

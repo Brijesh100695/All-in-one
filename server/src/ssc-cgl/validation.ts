@@ -34,6 +34,8 @@ export async function validateSscCglPaper(testId: string): Promise<PaperValidati
 
   if (!test.sourcePaperKey?.trim()) errors.push('Missing immutable source paper key.');
   if (!test.sourceReference?.trim()) errors.push('Missing source reference.');
+  if (!test.originalPdfUrl?.trim()) errors.push('Missing permitted source URL.');
+  if (!test.answerKeyUrl?.trim()) errors.push('Missing official answer-key URL.');
   if (!test.isSourceVerified || !test.sourceVerifiedAt) errors.push('Paper source has not been verified by an administrator.');
   if (test.verificationStatus !== 'VERIFIED_OFFICIAL') errors.push('Paper verification status must be VERIFIED_OFFICIAL.');
   if (test.answerKeyStatus !== 'OFFICIAL_KEY_VERIFIED') errors.push('Official answer key verification is required.');
@@ -52,6 +54,7 @@ export async function validateSscCglPaper(testId: string): Promise<PaperValidati
     if (!question.contentEn.trim()) errors.push(`Q${linked.questionNumber}: question text is missing.`);
     if (!question.explanationEn.trim()) errors.push(`Q${linked.questionNumber}: detailed solution is missing.`);
     if (!question.sourceReference?.trim() && !question.sourceProvenance?.trim()) errors.push(`Q${linked.questionNumber}: source reference is missing.`);
+    if (!question.sourceLicense?.trim()) errors.push(`Q${linked.questionNumber}: reuse licence or written permission is missing.`);
     if (question.verificationStatus !== 'VERIFIED' || !question.isPublished) errors.push(`Q${linked.questionNumber}: question is not verified and published.`);
 
     let options: Array<{ id?: string; textEn?: string }> = [];

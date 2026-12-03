@@ -8,11 +8,13 @@ Use the isolated SSC CGL importer only after collecting a legally reusable sourc
 
 - unique `sourcePaperKey` (for example `SSC-CGL-2024-T1-YYYY-MM-DD-S1`);
 - year, date only when verified, shift only when verified, tier and paper type;
-- source URL/reference and verified official final answer key;
+- source URL/reference, verified official final answer key, and an explicit reuse licence or written permission record;
 - a complete question set matching its specific pattern;
 - complete options, answer key, detailed solution, and diagrams where required.
 
-Unverified or incomplete imports must remain drafts. The publish validator is available at `GET /api/ssc-cgl/admin/papers/:testId/validate` for administrators.
+Unverified or incomplete imports must remain drafts. The publish validator is available at `GET /api/ssc-cgl/admin/papers/:testId/validate` for administrators. The importer is dry-run by default: `tsx src/scripts/import_ssc_cgl.ts --manifest <file.json>`. Add `--apply` only after the source package has been reviewed. Existing `sourcePaperKey` records are skipped, never overwritten.
+
+The student-facing availability ledger covers 2000–2025. A notice that a candidate could download a paper is recorded as `OFFICIAL_NOTICE_LOGIN_RESTRICTED`; it is not evidence of permission to reproduce the paper here.
 
 Official discovery references:
 

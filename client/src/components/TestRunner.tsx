@@ -100,6 +100,12 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
   const examPrefix = (testData?.exam?.shortName || testData?.exam?.slug || 'CBT').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
   const candidateRoll = storedUser?.studentId || `AIO-${examPrefix}-${(storedUser?.id || 'SESSION').slice(-6).toUpperCase()}`;
   const systemNo = 'ALLINONE-CBT-01';
+  const isSscCgl = testData?.exam?.slug === 'ssc-cgl-tier1';
+  const sscSections = useMemo(() => {
+    const groups = new Map<string, TestQuestion[]>();
+    questions.forEach((question) => groups.set(question.sectionName || 'Unspecified', [...(groups.get(question.sectionName || 'Unspecified') || []), question]));
+    return [...groups.entries()].map(([name, items]) => ({ name, count: items.length, marks: items.reduce((total, item) => total + (item.marks || 0), 0), negative: items[0]?.negativeMarks || 0 }));
+  }, [questions]);
 
   // 1. Initial Load: Load Test Meta and Question Bank
   useEffect(() => {
@@ -276,7 +282,6 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
 
   const isJeeMain = !testData?.title?.includes('UPTET') && (testData?.exam?.slug === 'jee-main' || testData?.title?.toLowerCase().includes('jee'));
   const isUptet = testData?.title?.includes('UPTET') || testData?.exam?.slug === 'uptet';
-  const isSscCgl = testData?.exam?.slug === 'ssc-cgl-tier1';
 
   const normalizeSubject = (secName?: string): string => {
     if (!secName) return isJeeMain ? 'Physics' : 'General';
@@ -707,9 +712,9 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-bold tracking-tight">
-                All in One Examination System — Computer Based Test (CBT)
+                {isSscCgl ? 'ALL IN ONE CBT STATION — SSC CGL Previous Year Paper' : 'All in One Examination System — Computer Based Test (CBT)'}
               </h1>
-              <p className="text-xs text-slate-400 font-mono">Exam Notice Board & Official Candidate Instructions</p>
+              <p className="text-xs text-slate-400 font-mono">{isSscCgl ? 'Online practice test — independent educational platform' : 'Exam Notice Board & Official Candidate Instructions'}</p>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -753,7 +758,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
                 </div>
                 <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                   <span className="text-slate-500 block text-[11px]">Exam Duration:</span>
-                  <span className="font-bold text-indigo-950">180 Minutes (3.00 Hours)</span>
+                  <span className="font-bold text-indigo-950">{testData?.durationMinutes || 180} Minutes</span>
                 </div>
                 <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                   <span className="text-slate-500 block text-[11px]">Total Questions:</span>
@@ -761,7 +766,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
                 </div>
                 <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                   <span className="text-slate-500 block text-[11px]">Maximum Marks:</span>
-                  <span className="font-bold text-emerald-800">300 Marks</span>
+                  <span className="font-bold text-emerald-800">{testData?.totalMarks || 300} Marks</span>
                 </div>
               </div>
             </div>
@@ -770,10 +775,16 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
             <div className="bg-white rounded-xl border border-slate-300 p-5 shadow-xs space-y-3">
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-2">
                 <Layers className="w-4 h-4 text-indigo-700" />
-                Section-wise Question Distribution & Marking Scheme (Paper 1 Pattern)
+                {isSscCgl ? 'Paper-specific question distribution and marking scheme' : 'Section-wise Question Distribution & Marking Scheme (Paper 1 Pattern)'}
               </h2>
 
-              <div className="overflow-x-auto">
+              {isSscCgl && <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse border border-slate-200">
+                  <thead className="bg-slate-100 font-bold text-slate-700"><tr><th className="p-2.5 border border-slate-200">Section</th><th className="p-2.5 border border-slate-200">Questions</th><th className="p-2.5 border border-slate-200">Maximum marks</th><th className="p-2.5 border border-slate-200">Negative marks</th></tr></thead>
+                  <tbody>{sscSections.map((section) => <tr key={section.name}><td className="p-2.5 border border-slate-200 font-medium">{section.name}</td><td className="p-2.5 border border-slate-200">{section.count}</td><td className="p-2.5 border border-slate-200">{section.marks}</td><td className="p-2.5 border border-slate-200">{section.negative ? `-${section.negative}` : '0'}</td></tr>)}<tr className="bg-indigo-50/60 font-extrabold text-indigo-950"><td className="p-2.5 border border-slate-200">Total</td><td className="p-2.5 border border-slate-200">{questions.length}</td><td className="p-2.5 border border-slate-200">{testData?.totalMarks}</td><td className="p-2.5 border border-slate-200">Duration: {testData?.durationMinutes} min</td></tr></tbody>
+                </table>
+              </div>}
+              <div className={isSscCgl ? 'hidden' : 'overflow-x-auto'}>
                 <table className="w-full text-left text-xs border-collapse border border-slate-200">
                   <thead className="bg-slate-100 font-bold text-slate-700">
                     <tr>
@@ -820,7 +831,14 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
             </div>
 
             {/* Standard Question Palette Legend */}
-            <div className="bg-white rounded-xl border border-slate-300 p-5 shadow-xs space-y-3">
+            {isSscCgl && <div className="bg-white rounded-xl border border-slate-300 p-5 shadow-xs space-y-3">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800">General Instructions for Candidates</h2>
+              <p className="text-xs text-slate-700 leading-relaxed">Dear Candidate, you are about to attempt an SSC CGL previous-year question paper through the All in One CBT Station practice platform. This is an independent educational practice test and is not conducted by the Staff Selection Commission.</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3"><span><strong>Year:</strong> {testData?.cycleYear || 'Recorded in source'}</span><span><strong>Tier:</strong> {testData?.paperType || 'Recorded in source'}</span><span><strong>Date / shift:</strong> {testData?.actualExamDate || 'Not verified'}{testData?.examShift ? ` / ${testData.examShift}` : ''}</span><span><strong>Duration:</strong> {testData?.durationMinutes} minutes</span></div>
+              <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-700 leading-relaxed"><li>The examination consists of the number of questions displayed in the paper details.</li><li>The duration and marking scheme follow this paper’s applicable historical pattern.</li><li>Select an answer from the available options and use <strong>Save & Next</strong> to record it.</li><li>Use <strong>Mark for Review</strong> and <strong>Clear Response</strong> where permitted.</li><li>The question palette displays each question’s current status.</li><li>Negative marking applies exactly as displayed for this paper.</li><li>The examination submits automatically when the permitted time expires.</li><li>Verify responses before final submission where permitted; submitted responses cannot be modified.</li></ol>
+              <p lang="hi" className="text-xs text-slate-600 leading-relaxed">हिंदी निर्देश: यह स्वतंत्र अभ्यास परीक्षा है। प्रश्नों की संख्या, समय और अंक योजना इस प्रश्नपत्र के ऐतिहासिक पैटर्न के अनुसार लागू होगी। उत्तर सहेजने के लिए Save & Next का प्रयोग करें। समय समाप्त होने पर परीक्षा स्वतः जमा हो जाएगी।</p>
+            </div>}
+            <div className={isSscCgl ? 'hidden' : 'bg-white rounded-xl border border-slate-300 p-5 shadow-xs space-y-3'}>
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-800">
                 Official Navigational Question Palette Symbols
               </h2>
@@ -911,7 +929,7 @@ export const TestRunner: React.FC<TestRunnerProps> = ({
                 className="mt-0.5 w-4 h-4 rounded text-indigo-700 focus:ring-indigo-500 border-slate-300"
               />
               <span className="text-xs text-slate-800 leading-normal">
-                <strong>Declaration:</strong> I have read and understood all the examination instructions above. All computer hardware allotted to me is in proper working condition. I agree to abide by all the rules and regulations of the examination.
+                <strong>Declaration:</strong> {isSscCgl ? 'I have read and understood all examination instructions. I understand the applicable marking scheme and agree to follow the examination rules. / मैंने सभी परीक्षा निर्देश पढ़ लिए हैं, लागू अंक योजना को समझता/समझती हूँ और नियमों का पालन करने के लिए सहमत हूँ।' : 'I have read and understood all the examination instructions above. All computer hardware allotted to me is in proper working condition. I agree to abide by all the rules and regulations of the examination.'}
               </span>
             </label>
 
