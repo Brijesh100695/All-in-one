@@ -5,6 +5,7 @@ import {
   TrendingUp,
   CheckCircle2,
   Clock,
+  AlertCircle,
 } from 'lucide-react';
 import { ReadinessData } from '../types';
 import { api } from '../api';
@@ -18,24 +19,40 @@ interface ReadinessAnalyticsProps {
 export const ReadinessAnalytics: React.FC<ReadinessAnalyticsProps> = ({ examId }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<ReadinessData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
-    loadReadiness();
-  }, [examId]);
+    let active = true;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12_000);
 
-  const loadReadiness = async () => {
-    setLoading(true);
-    try {
-      const res = await api.getReadiness(examId);
-      setData(res);
-    } catch (err) {
-      console.error('Error loading readiness data:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    const loadReadiness = async () => {
+      setLoading(true);
+      setError(null);
+      setData(null);
+      try {
+        const res = await api.getReadiness(examId, controller.signal);
+        if (active) setData(res);
+      } catch (err: any) {
+        if (!active || err?.name === 'AbortError') {
+          if (active) setError('The performance request timed out. Please try again.');
+          return;
+        }
+        const message = String(err?.message || 'Unable to load performance data.');
+        setError(/authentication|required|unauthorized/i.test(message)
+          ? 'Your session has expired. Please sign in again.'
+          : message);
+      } finally {
+        window.clearTimeout(timeout);
+        if (active) setLoading(false);
+      }
+    };
+    void loadReadiness();
+    return () => { active = false; controller.abort(); window.clearTimeout(timeout); };
+  }, [examId, retryKey]);
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="h-[60vh] flex flex-col items-center justify-center space-y-3">
         <Clock className="w-8 h-8 text-blue-600 animate-spin" />
@@ -43,6 +60,10 @@ export const ReadinessAnalytics: React.FC<ReadinessAnalyticsProps> = ({ examId }
       </div>
     );
   }
+
+  if (error) return <div className="mx-auto flex min-h-[50vh] max-w-lg flex-col items-center justify-center gap-4 text-center"><AlertCircle className="h-9 w-9 text-rose-600" /><div><h1 className="font-bold text-slate-900">Performance is unavailable</h1><p className="mt-1 text-sm text-slate-600">{error}</p></div><button onClick={() => setRetryKey((value) => value + 1)} className="rounded-lg bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white">Retry</button></div>;
+
+  if (!data) return <div className="mx-auto flex min-h-[50vh] max-w-lg flex-col items-center justify-center gap-3 text-center"><Clock className="h-8 w-8 text-slate-400" /><h1 className="font-bold text-slate-900">No examination history yet.</h1><p className="text-sm text-slate-600">Complete a mock test to receive your readiness report.</p></div>;
 
   const { exam, readinessIndex, confidenceGrade, metrics, projectedScore, topicBreakdown } = data;
 

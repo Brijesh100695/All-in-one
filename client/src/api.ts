@@ -377,9 +377,9 @@ export const api = {
   },
 
   // Analytics
-  getReadiness: async (examId?: string) => {
+  getReadiness: async (examId?: string, signal?: AbortSignal) => {
     const url = examId ? `/analytics/readiness?examId=${examId}` : '/analytics/readiness';
-    return request<ReadinessData>(url);
+    return request<ReadinessData>(url, { signal });
   },
 
   // AI
@@ -1087,9 +1087,10 @@ export const api = {
   },
 
   // UP Board Class 10 written-practice portal (separate from CBT APIs)
-  getBoardPublic: () => request<any>('/up-board-class-10/public'),
-  getBoardPapers: (params?: { type?: string; subjectId?: string }) => request<any>(`/up-board-class-10/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
-  getBoardAttempts: () => request<any>('/up-board-class-10/attempts'),
+  getBoardPublic: (signal?: AbortSignal) => request<any>('/up-board-class-10/public', { signal }),
+  getBoardPapers: (params?: { type?: string; subjectId?: string }, signal?: AbortSignal) => request<any>(`/up-board-class-10/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`, { signal }),
+  getBoardAttempts: (signal?: AbortSignal) => request<any>('/up-board-class-10/attempts', { signal }),
+  getBoardPerformance: (signal?: AbortSignal) => request<any>('/up-board-class-10/performance', { signal }),
   startBoardPaper: (paperId: string) => request<any>(`/up-board-class-10/papers/${paperId}/start`, { method: 'POST' }),
   boardUploadIntent: (attemptId: string, file: File) => request<any>(`/up-board-class-10/attempts/${attemptId}/upload-intent`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size }) }),
   completeBoardPage: (attemptId: string, file: File, storageKey: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/pages`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size, storageKey }) }),

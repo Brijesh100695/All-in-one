@@ -116,6 +116,59 @@ router.get('/attempts', authenticate, async (req, res) => {
   res.json({ attempts: attempts.map((a) => ({ ...a, status: attemptStatus(a), uploadedPageCount: a.answerSheet?.pageCount || 0 })) });
 });
 
+// Published written-exam data only. This route never exposes a draft
+// evaluator note, unpublished mark, or another student's attempt.
+router.get('/performance', authenticate, async (req, res) => {
+  const attempts = await prisma.boardExamAttempt.findMany({
+    where: { userId: userId(req) },
+    include: {
+      paper: { include: { subject: true } },
+      answerSheet: true,
+      result: true,
+      evaluation: { include: { questionMarks: { include: { question: true } } } },
+    },
+    orderBy: { updatedAt: 'desc' },
+  });
+  const published = attempts.filter((attempt) => attempt.result && attempt.evaluation?.status === 'PUBLISHED');
+  const completed = published.map((attempt) => ({
+    attemptId: attempt.id,
+    title: attempt.paper.title,
+    subject: attempt.paper.subject.name,
+    submittedAt: attempt.submittedAt,
+    result: attempt.result,
+    feedback: {
+      overall: attempt.evaluation!.overallFeedback,
+      strengths: attempt.evaluation!.strengths,
+      weaknesses: attempt.evaluation!.weaknesses,
+      suggestions: attempt.evaluation!.improvementSuggestions,
+    },
+    questionMarks: attempt.evaluation!.questionMarks.map((mark) => ({
+      questionNumber: mark.question.questionNumber,
+      maximumMarks: mark.question.maximumMarks,
+      obtainedMarks: mark.obtainedMarks,
+      status: mark.status,
+      remarks: mark.remarks,
+    })),
+  }));
+  const subjectMap = new Map<string, { subject: string; obtained: number; maximum: number; papers: number }>();
+  for (const item of completed) {
+    const current = subjectMap.get(item.subject) || { subject: item.subject, obtained: 0, maximum: 0, papers: 0 };
+    current.obtained += item.result!.obtainedMarks;
+    current.maximum += item.result!.maximumMarks;
+    current.papers += 1;
+    subjectMap.set(item.subject, current);
+  }
+  const submitted = attempts.filter((attempt) => Boolean(attempt.submittedAt)).length;
+  const pending = attempts.filter((attempt) => ['SUBMITTED', 'UNDER_EVALUATION', 'RESUBMISSION_REQUIRED'].includes(attempt.status)).length;
+  const obtained = completed.reduce((sum, item) => sum + item.result!.obtainedMarks, 0);
+  const maximum = completed.reduce((sum, item) => sum + item.result!.maximumMarks, 0);
+  res.json({
+    summary: { totalPapersAttempted: attempts.length, answerSheetsSubmitted: submitted, pendingEvaluations: pending, publishedResults: completed.length, averageObtainedMarks: completed.length ? Number((obtained / completed.length).toFixed(2)) : null, averagePercentage: maximum ? Number(((obtained / maximum) * 100).toFixed(2)) : null },
+    subjectPerformance: [...subjectMap.values()].map((item) => ({ ...item, percentage: item.maximum ? Number(((item.obtained / item.maximum) * 100).toFixed(2)) : null })),
+    results: completed,
+  });
+});
+
 router.post('/papers/:paperId/start', authenticate, async (req, res) => {
   const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter() } });
   if (!paper) return res.status(404).json({ error: 'Published paper not found.' });
@@ -216,7 +269,13 @@ router.get('/attempts/:attemptId/file/:pageId', authenticate, async (req, res) =
 router.get('/attempts/:attemptId/result', authenticate, async (req, res) => {
   const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, ...(isStaff(req) ? {} : { userId: userId(req) }) }, include: { paper: { include: { subject: true } }, result: true, evaluation: { include: { questionMarks: { include: { question: true } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } } } });
   if (!attempt?.result || !attempt.evaluation || attempt.evaluation.status !== 'PUBLISHED') return res.status(404).json({ error: 'Published result not found.' });
-  res.json({ attempt, result: attempt.result, evaluation: attempt.evaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
+  res.json({
+    attempt,
+    result: attempt.result,
+    evaluation: attempt.evaluation,
+    checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null,
+    resultPdfUrl: attempt.result.resultPdfKey ? presignObject('GET', attempt.result.resultPdfKey, undefined, 300) : null,
+  });
 });
 
 // ------------------------- ADMINISTRATION ----------------------------------

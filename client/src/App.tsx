@@ -23,7 +23,7 @@ import { AdminRoute } from './components/AdminRoute';
 import { SelectExamPage } from './components/SelectExamPage';
 import { ExamPortalView } from './components/ExamPortalView';
 import { StudentLiveTests } from './components/StudentLiveTests';
-import { UpBoardWrittenPortal } from './components/UpBoardWrittenPortal';
+import { BoardWorkspace } from './components/BoardWorkspace';
 import { User, UserRole } from './types';
 import { api, getStoredToken } from './api';
 import { trackEvent, trackPageView } from './analytics';
@@ -163,6 +163,7 @@ export const App: React.FC = () => {
 
       if (hash.startsWith('#/up-board-class-10') || path.startsWith('/up-board-class-10')) {
         setIsAuthModalOpen(false);
+        setSelectedExamSlug('up-board-class-10');
         setActiveTab('up-board');
       } else if (isLoginRoute) {
         setAuthModalMode('login');
@@ -267,6 +268,7 @@ export const App: React.FC = () => {
           }
 
           if (hash.startsWith('#/up-board-class-10') || path.startsWith('/up-board-class-10')) {
+            setSelectedExamSlug('up-board-class-10');
             setActiveTab('up-board');
             return;
           }
@@ -586,6 +588,7 @@ export const App: React.FC = () => {
 
   const isExamRunning = activeTab === 'test' && activeTestId;
   const isAdminCenter = activeTab === 'admin' || activeTab === 'control-center';
+  const isBoardWorkspace = activeTab === 'up-board' || (activeTab === 'performance' && selectedExamSlug === 'up-board-class-10');
   const isAuthPage = isAuthModalOpen;
   const useStudentSidebar = Boolean(currentUser && currentUser.role === 'STUDENT' && !isExamRunning && activeTab !== 'admin' && activeTab !== 'control-center' && activeTab !== 'up-board');
   // The marketing footer belongs to public discovery pages only. Authenticated
@@ -601,7 +604,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {!isExamRunning && !isAuthPage && !isAdminCenter && (
+      {!isExamRunning && !isAuthPage && !isAdminCenter && !isBoardWorkspace && (
         <Header
           activeTab={activeTab}
           setActiveTab={(tab) => {
@@ -695,7 +698,7 @@ export const App: React.FC = () => {
         onClose={() => setLegalModalType(null)}
       />
 
-      <main className={`${isAuthPage ? 'hidden' : 'block'} flex-1 min-h-0 min-w-0 transition-[padding] duration-200 ${isExamRunning || isAdminCenter ? 'w-full p-0 max-w-full' : useStudentSidebar ? `w-full px-4 py-6 sm:px-6 sm:py-8 lg:pr-8 ${studentSidebarCollapsed ? 'lg:pl-[104px]' : 'lg:pl-[272px]'}` : 'w-full max-w-7xl mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8'}`}>
+      <main className={`${isAuthPage ? 'hidden' : 'block'} flex-1 min-h-0 min-w-0 transition-[padding] duration-200 ${isExamRunning || isAdminCenter || isBoardWorkspace ? 'w-full p-0 max-w-full' : useStudentSidebar ? `w-full px-4 py-6 sm:px-6 sm:py-8 lg:pr-8 ${studentSidebarCollapsed ? 'lg:pl-[104px]' : 'lg:pl-[272px]'}` : 'w-full max-w-7xl mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8'}`}>
         {initializing ? (
           <div className="h-[60vh] flex flex-col items-center justify-center space-y-3">
             <div className="w-10 h-10 rounded-full border-3 border-tn-border border-t-tn-blue animate-spin" />
@@ -836,7 +839,9 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'performance' && (
-              <ReadinessAnalytics />
+              selectedExamSlug === 'up-board-class-10'
+                ? <BoardWorkspace publicOnly={!currentUser} onLogin={openUpBoardPortal} />
+                : <ReadinessAnalytics />
             )}
 
             {activeTab === 'live-tests' && (
@@ -849,7 +854,7 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'up-board' && (
-              <UpBoardWrittenPortal
+              <BoardWorkspace
                 publicOnly={!currentUser}
                 onLogin={openUpBoardPortal}
               />
