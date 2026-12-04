@@ -98,7 +98,14 @@ export const App: React.FC = () => {
   };
 
   const openLoginForExam = (examSlug?: string) => {
-    if (examSlug) setSelectedExamSlug(examSlug.trim().toLowerCase());
+    const cleanExamSlug = examSlug?.trim().toLowerCase();
+    if (cleanExamSlug) {
+      setSelectedExamSlug(cleanExamSlug);
+      // This is navigation intent only. It never changes the account's saved
+      // target exam and lets an existing student use the same account.
+      localStorage.setItem('pending_portal_slug', cleanExamSlug);
+      localStorage.setItem('pending_target_exam', cleanExamSlug);
+    }
     setActiveTestId(null);
     setSubmittedAttemptId(null);
     setActiveTab('landing');
@@ -109,15 +116,15 @@ export const App: React.FC = () => {
 
   const openUpBoardPortal = () => {
     const target = 'up-board-class-10';
-    setSelectedExamSlug(target);
     if (getStoredToken()) {
+      setSelectedExamSlug(target);
       setActiveTab('up-board');
       window.location.hash = '/up-board-class-10';
       return;
     }
-    // Registration must preserve the student's intended written-exam portal.
-    localStorage.setItem('pending_target_exam', target);
-    openAuthPage('register');
+    // Existing students always sign in first. The registration tab remains
+    // available in the same full-screen form for genuinely new students.
+    openLoginForExam(target);
   };
 
   useEffect(() => {
@@ -361,6 +368,8 @@ export const App: React.FC = () => {
 
   const handleLogout = () => {
     api.logout();
+    localStorage.removeItem('pending_portal_slug');
+    localStorage.removeItem('pending_target_exam');
     setCurrentUser(null);
     setActiveTab('landing');
     window.location.hash = '';
@@ -380,6 +389,12 @@ export const App: React.FC = () => {
       console.error('Failed to cache user session:', e);
     }
 
+    const pendingPortal = localStorage.getItem('pending_portal_slug')?.trim().toLowerCase();
+    const clearPortalIntent = () => {
+      localStorage.removeItem('pending_portal_slug');
+      localStorage.removeItem('pending_target_exam');
+    };
+
     // Dynamic Redirection based on role
     if (user.role === 'ADMIN') {
       setActiveTab('control-center');
@@ -393,6 +408,18 @@ export const App: React.FC = () => {
       setActiveTab('select-exam');
       window.location.hash = '/select-exam';
       showToast(`Welcome to All in One, ${user.name}! Please choose your target examination.`);
+    } else if (pendingPortal === 'up-board-class-10') {
+      clearPortalIntent();
+      setSelectedExamSlug('up-board-class-10');
+      setActiveTab('up-board');
+      window.location.hash = '/up-board-class-10';
+      showToast(`Welcome back, ${user.name}!`);
+    } else if (pendingPortal) {
+      clearPortalIntent();
+      setSelectedExamSlug(pendingPortal);
+      setActiveTab('exam-portal');
+      window.location.hash = `/exams/${pendingPortal}`;
+      showToast(`Welcome back, ${user.name}!`);
     } else {
       showToast(`Welcome back, ${user.name}!`);
       const target = user.targetExamId?.toLowerCase();
