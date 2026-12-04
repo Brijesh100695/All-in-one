@@ -107,6 +107,19 @@ export const App: React.FC = () => {
     // render the portal while there is no authenticated session.
   };
 
+  const openUpBoardPortal = () => {
+    const target = 'up-board-class-10';
+    setSelectedExamSlug(target);
+    if (getStoredToken()) {
+      setActiveTab('up-board');
+      window.location.hash = '/up-board-class-10';
+      return;
+    }
+    // Registration must preserve the student's intended written-exam portal.
+    localStorage.setItem('pending_target_exam', target);
+    openAuthPage('register');
+  };
+
   useEffect(() => {
     localStorage.setItem('student_sidebar_collapsed', String(studentSidebarCollapsed));
   }, [studentSidebarCollapsed]);
@@ -114,11 +127,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     const isPrivate = Boolean(currentUser) || activeTab === 'control-center' || activeTab === 'admin' || activeTab === 'test' || activeTab === 'select-exam';
     const isAuth = isAuthModalOpen;
+    const isUpBoardLanding = activeTab === 'up-board' && !currentUser;
     updateSpaSeo({
-      title: isAuth ? 'Sign in or Register | All in One CBT Station' : 'All in One CBT Station | Free Online Mock Tests, PYQs & CBT Exam Practice',
+      title: isAuth ? 'Sign in or Register | All in One CBT Station' : isUpBoardLanding ? 'UP Board Class 10 Written Mock Tests | All in One CBT Station' : 'All in One CBT Station | Free Online Mock Tests, PYQs & CBT Exam Practice',
       description: isAuth
         ? 'Access your All in One CBT Station preparation workspace.'
-        : 'Prepare for competitive examinations with CBT mock tests, previous year questions and exam-focused practice.',
+        : isUpBoardLanding ? 'Practice UP Board Class 10 written papers, submit handwritten answer sheets, and receive manual copy checking.' : 'Prepare for competitive examinations with CBT mock tests, previous year questions and exam-focused practice.',
       noindex: isPrivate || isAuth,
     });
     trackPageView(`${window.location.pathname}${window.location.hash}`);
@@ -286,6 +300,8 @@ export const App: React.FC = () => {
           if (res.user.role === 'STUDENT' && !res.user.targetExamId) {
             setActiveTab('select-exam');
             window.location.hash = '/select-exam';
+          } else if (res.user?.targetExamId?.toLowerCase() === 'up-board-class-10') {
+            setActiveTab('up-board');
           } else if (res.user?.targetExamId?.toLowerCase().includes('super-tet')) {
             setActiveTab('super-tet');
           } else if (res.user?.targetExamId?.toLowerCase().includes('uptet')) {
@@ -379,15 +395,20 @@ export const App: React.FC = () => {
       showToast(`Welcome to All in One, ${user.name}! Please choose your target examination.`);
     } else {
       showToast(`Welcome back, ${user.name}!`);
-      setActiveTab(user.targetExamId?.toLowerCase().includes('super-tet') ? 'super-tet' : user.targetExamId?.toLowerCase().includes('uptet') ? 'uptet' : 'dashboard');
-      window.location.hash = '/dashboard';
+      const target = user.targetExamId?.toLowerCase();
+      setActiveTab(target === 'up-board-class-10' ? 'up-board' : target?.includes('super-tet') ? 'super-tet' : target?.includes('uptet') ? 'uptet' : 'dashboard');
+      window.location.hash = target === 'up-board-class-10' ? '/up-board-class-10' : '/dashboard';
     }
   };
 
   const handleExamSelected = (user: User) => {
     setCurrentUser(user);
     showToast(`Target examination set to ${user.targetExamId?.toUpperCase()}! Portal configured.`);
-    if (user.targetExamId?.toLowerCase().includes('super-tet')) {
+    if (user.targetExamId?.toLowerCase() === 'up-board-class-10') {
+      setSelectedExamSlug('up-board-class-10');
+      setActiveTab('up-board');
+      window.location.hash = '/up-board-class-10';
+    } else if (user.targetExamId?.toLowerCase().includes('super-tet')) {
       setActiveTab('super-tet');
       window.location.hash = '/student/super-tet/dashboard';
     } else if (user.targetExamId?.toLowerCase().includes('uptet')) {
@@ -803,7 +824,7 @@ export const App: React.FC = () => {
             {activeTab === 'up-board' && (
               <UpBoardWrittenPortal
                 publicOnly={!currentUser}
-                onLogin={() => openLoginForExam('up-board-class-10')}
+                onLogin={openUpBoardPortal}
               />
             )}
 
@@ -837,6 +858,7 @@ export const App: React.FC = () => {
             {activeTab === 'landing' && (
               <LandingPage
                 onOpenExamPortal={openExamPortal}
+                onOpenUpBoard={openUpBoardPortal}
                 onStartPractising={() => setActiveTab('mock-tests')}
                 onExplorePYQ={() => setActiveTab('pyq-papers')}
                 onOpenPricing={() => {
