@@ -18,6 +18,8 @@ const GOOGLE_CLIENT_ID =
   (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID ||
   '780172743867-f28nep20u109mqeqdlu45sh3dkcrken9.apps.googleusercontent.com';
 
+const EMAIL_PATTERN = /^[^\s@\\]+@[^\s@\\]+\.[^\s@\\]+$/;
+
 interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'login' | 'register';
@@ -62,7 +64,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [name, setName] = useState('');
-  const [targetExam, setTargetExam] = useState('uptet');
+  const [targetExam, setTargetExam] = useState(() => localStorage.getItem('pending_target_exam') || 'uptet');
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (!isOpen) return;
     setMode(initialMode);
     setError(null);
+    setTargetExam(localStorage.getItem('pending_target_exam') || 'uptet');
   }, [initialMode, isOpen]);
 
   useEffect(() => {
@@ -194,6 +197,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError('Email Address is required.');
         return;
       }
+      if (!EMAIL_PATTERN.test(email.trim())) {
+        setError('Please enter a valid email address. Spaces and \\ are not allowed—for example, name@gmail.com.');
+        return;
+      }
       if (!password) {
         setError('Password is required.');
         return;
@@ -225,6 +232,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         localStorage.setItem('user', JSON.stringify(res.user));
         localStorage.setItem('examverse_token', res.token);
         localStorage.setItem('examverse_user', JSON.stringify(res.user));
+        localStorage.removeItem('pending_target_exam');
 
         onSuccess(res.user, false);
         onClose();
@@ -376,8 +384,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  onInvalid={(e) => {
+                    e.preventDefault();
+                    setError('Please enter a valid email address. Do not use spaces or \\; for example, name@gmail.com.');
+                  }}
                   placeholder="your.email@example.com"
+                  inputMode="email"
+                  autoComplete="email"
                     className="w-full min-h-12 pl-9 pr-3 py-2 text-base rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-tn-blue"
                 />
               </div>
@@ -441,6 +458,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       className="w-full min-h-12 overflow-hidden text-ellipsis whitespace-nowrap pl-9 pr-3 py-2 text-base rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-tn-blue bg-white"
                     >
                       <option value="uptet">UPTET — Uttar Pradesh Teacher Eligibility Test</option>
+                      <option value="up-board-class-10">UP Board Class 10 — Board Exam 2027 (Written Practice)</option>
                       <option value="super-tet">SUPER TET — UP Assistant Teacher Recruitment</option>
                       <option value="jee-main">JEE Main — Joint Entrance Examination</option>
                       <option value="neet-ug">NEET UG — National Eligibility Entrance Test</option>

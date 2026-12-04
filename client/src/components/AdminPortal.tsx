@@ -35,6 +35,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   FileText,
+  FilePenLine,
   SlidersHorizontal,
 } from 'lucide-react';
 import { api } from '../api';
@@ -45,6 +46,7 @@ import { AdminStudentActivity } from './AdminStudentActivity';
 import { AdminLiveTestManager } from './AdminLiveTestManager';
 import { AdminPricingManager } from './AdminPricingManager';
 import { AdminDashboardOverview, AdminSection } from './AdminDashboardOverview';
+import { AdminUpBoardManager } from './AdminUpBoardManager';
 
 export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUser }) => {
   const isReviewerOnly = currentUser?.role === 'CONTENT_REVIEWER';
@@ -230,6 +232,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
     { id: 'EXAM_PORTALS' as const, label: 'Exam portals', icon: Layers, admin: true },
     { id: 'MOCK_TESTS' as const, label: 'Mock test management', icon: FileText, admin: true },
     { id: 'LIVE_TESTS' as const, label: 'Weekly live exams', icon: CalendarDays, admin: true },
+    { id: 'UP_BOARD_WRITTEN' as const, label: 'UP Board written exams', icon: FilePenLine, admin: true },
     { id: 'STUDENTS_ACTIVITY' as const, label: 'Students & results', icon: Users },
     { id: 'MONETIZATION' as const, label: 'Pricing & plans', icon: IndianRupee, admin: true },
     { id: 'TRANSACTIONS' as const, label: 'Payment transactions', icon: Receipt, admin: true },
@@ -241,7 +244,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
   const titles: Record<AdminSection, string> = {
     OVERVIEW: 'Dashboard overview', EXAM_PORTALS: 'Exam portals', MOCK_TESTS: 'Mock test management', LIVE_TESTS: 'Weekly live exams',
     STUDENTS_ACTIVITY: 'Students & results', MONETIZATION: 'Pricing & plans', TRANSACTIONS: 'Payment transactions', QUEUE: 'Review queue', AI_GENERATOR: 'AI synthesizer',
-    AUDIT: 'Coverage audit', JEE_PYQ: 'Question bank', SUPER_TET_PYQ: 'SUPER TET archive', SETTINGS: 'Settings',
+    AUDIT: 'Coverage audit', JEE_PYQ: 'Question bank', SUPER_TET_PYQ: 'SUPER TET archive', UP_BOARD_WRITTEN: 'UP Board written exams', SETTINGS: 'Settings',
   };
   const navigate = (section: AdminSection) => { setActiveTab(section); setSidebarOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
@@ -1011,6 +1014,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
       )}
       {activeTab === 'TRANSACTIONS' && <AdminPricingManager initialTab="TRANSACTIONS" />}
       {activeTab === 'SETTINGS' && <AdminPricingManager initialTab="GATEWAY_CONFIG" />}
+      {activeTab === 'UP_BOARD_WRITTEN' && <AdminUpBoardManager />}
         </main>
       </div>
     </div>

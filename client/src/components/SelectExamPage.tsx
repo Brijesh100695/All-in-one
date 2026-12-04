@@ -56,6 +56,7 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
   });
 
   const selectedExam = exams.find((e) => e.slug === selectedExamId) || exams[0];
+  const isUpBoardSelected = selectedExamId === 'up-board-class-10';
 
   const handleConfirm = async () => {
     if (!selectedExamId) {
@@ -141,6 +142,25 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
           <div className="p-12 text-center text-xs text-slate-500">Loading active examinations...</div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Standalone written-practice portal: it is deliberately not a CBT Exam row. */}
+            {!searchQuery.trim() || 'up board class 10 written exam'.includes(searchQuery.trim().toLowerCase()) ? (
+              <div
+                onClick={() => setSelectedExamId('up-board-class-10')}
+                className={`p-5 rounded-xl border-2 transition-all cursor-pointer bg-white shadow-xs hover:shadow-md ${
+                  isUpBoardSelected ? 'border-tn-blue ring-2 ring-blue-100' : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shrink-0"><GraduationCap className="w-5 h-5" /></div>
+                    <div><h3 className="text-sm font-bold text-tn-navy">UP Board Class 10</h3><p className="text-[11px] text-slate-500">Board Exam 2027 · Written practice</p></div>
+                  </div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border ${isUpBoardSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300 bg-white'}`}>{isUpBoardSelected && <Check className="w-3 h-3 stroke-[3]" />}</div>
+                </div>
+                <p className="text-xs text-slate-600 mt-3 leading-relaxed">Solve descriptive papers by hand, upload answer sheets, and receive manual copy checking and feedback.</p>
+                <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-600"><strong className="text-tn-navy">Hindi · English · Mathematics · Science · Social Science · Sanskrit</strong></div>
+              </div>
+            ) : null}
             {filtered.map((exam) => {
               const isSelected = selectedExamId === exam.slug;
               const pv = exam.patternVersions?.[0];
@@ -191,12 +211,12 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
         )}
 
         {/* Confirmation Bar */}
-        {selectedExam && (
+        {(selectedExam || isUpBoardSelected) && (
           <div className="p-5 rounded-xl bg-white border border-tn-border shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-0.5 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-tn-navy">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Selected Portal: {selectedExam.shortName}</span>
+                <span>Selected Portal: {isUpBoardSelected ? 'UP Board Class 10 — Board Exam 2027' : selectedExam.shortName}</span>
               </div>
               <p className="text-[11px] text-slate-500">You can switch your target examination anytime from Account Settings.</p>
             </div>
@@ -206,7 +226,7 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
               disabled={submitting}
               className="px-6 py-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-60"
             >
-              <span>{submitting ? 'Configuring...' : `Confirm & Enter ${selectedExam.shortName} Portal`}</span>
+              <span>{submitting ? 'Configuring...' : `Confirm & Enter ${isUpBoardSelected ? 'UP Board Class 10' : selectedExam.shortName} Portal`}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

@@ -15,6 +15,7 @@ import uptetRoutes from './routes/uptet.routes';
 import supertetRoutes from './routes/supertet.routes';
 import liveTestRoutes from './routes/live_test.routes';
 import sscCglRoutes from './routes/ssc-cgl.routes';
+import boardRoutes from './routes/board.routes';
 import { prisma } from './prisma';
 
 const app = express();
@@ -69,6 +70,8 @@ app.use('/api/super-tet', supertetRoutes);
 app.use('/api/live-tests', liveTestRoutes);
 // Isolated SSC CGL archive APIs. No other exam portal is routed through this module.
 app.use('/api/ssc-cgl', sscCglRoutes);
+// Dedicated written-practice module. It is intentionally isolated from CBT APIs.
+app.use('/api/up-board-class-10', boardRoutes);
 
 // 404 Handler
 app.use((_req: Request, res: Response) => {

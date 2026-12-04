@@ -17,6 +17,7 @@ import { api } from '../api';
 
 interface LandingPageProps {
   onOpenExamPortal: (slug: string) => void;
+  onOpenUpBoard: () => void;
   onStartPractising: () => void;
   onExplorePYQ: () => void;
   onOpenPricing?: () => void;
@@ -25,6 +26,7 @@ interface LandingPageProps {
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenExamPortal,
+  onOpenUpBoard,
   onStartPractising,
   onOpenPricing,
   onOpenAuth,
@@ -140,6 +142,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div id="all-mobile-exams" className="space-y-3">
+            {(!searchQuery.trim() || 'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase())) && (
+              <article className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm" style={{ borderTopWidth: '3px', borderTopColor: '#2563EB' }}>
+                <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Written examination practice</p><h3 className="mt-1 text-base font-extrabold text-slate-900">UP Board Class 10 — Board Exam 2027</h3><p className="mt-1 text-xs leading-5 text-slate-600">Handwritten model papers, answer-sheet upload, and manual copy checking.</p></div><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">PORTAL ACTIVE</span></div>
+                <button type="button" onClick={onOpenUpBoard} className="mt-3 flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-sm font-semibold text-white">Open UP Board Written Portal <ArrowRight className="h-4 w-4" /></button>
+              </article>
+            )}
             {loading ? (
               [1, 2, 3, 4].map((item) => <div key={item} className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />)
             ) : filteredExams.length === 0 ? (
@@ -328,12 +336,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div key={n} className="h-48 rounded-xl bg-white border border-slate-200 animate-pulse" />
             ))}
           </div>
-        ) : filteredExams.length === 0 ? (
+        ) : filteredExams.length === 0 && searchQuery.trim() && !'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase()) ? (
           <div className="p-10 bg-white rounded-xl border border-slate-200 text-center text-xs text-slate-500">
             No examinations match your search query.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {(!searchQuery.trim() || 'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase())) && (
+              <div onClick={onOpenUpBoard} className="bg-white rounded-xl border border-blue-200 hover:border-blue-500 p-5 shadow-sm flex flex-col justify-between space-y-4 transition-all cursor-pointer group" style={{ borderTopWidth: '3px', borderTopColor: '#2563EB' }}>
+                <div className="space-y-2.5"><div className="flex items-start justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">Written examination</span><span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Portal Active</span></div><div><h3 className="text-base font-extrabold text-slate-900 group-hover:text-blue-600">UP Board Class 10</h3><p className="text-[11px] text-slate-500">Board Exam 2027 · Handwritten practice</p></div><p className="text-xs text-slate-600 leading-relaxed">Write on paper, upload PDF or photos, then receive manual question-wise checking and feedback.</p></div>
+                <div className="space-y-3 pt-2 border-t border-slate-100"><p className="text-[11px] font-semibold text-slate-700">Hindi · English · Mathematics · Science · Social Science · Sanskrit</p><button type="button" onClick={(e) => { e.stopPropagation(); onOpenUpBoard(); }} className="w-full py-2 rounded-lg bg-[#2563EB] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"><span>Open Written Portal</span><ArrowRight className="w-3.5 h-3.5" /></button></div>
+              </div>
+            )}
             {filteredExams.map((ex) => {
               const pv = ex.patternVersions?.[0];
               const accent = ex.accentColor || '#1D4ED8';
