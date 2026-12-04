@@ -18,6 +18,8 @@ const GOOGLE_CLIENT_ID =
   (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID ||
   '780172743867-f28nep20u109mqeqdlu45sh3dkcrken9.apps.googleusercontent.com';
 
+const EMAIL_PATTERN = /^[^\s@\\]+@[^\s@\\]+\.[^\s@\\]+$/;
+
 interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'login' | 'register';
@@ -192,6 +194,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       if (!email.trim()) {
         setError('Email Address is required.');
+        return;
+      }
+      if (!EMAIL_PATTERN.test(email.trim())) {
+        setError('Please enter a valid email address. Spaces and \\ are not allowed—for example, name@gmail.com.');
         return;
       }
       if (!password) {
@@ -376,8 +382,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  onInvalid={(e) => {
+                    e.preventDefault();
+                    setError('Please enter a valid email address. Do not use spaces or \\; for example, name@gmail.com.');
+                  }}
                   placeholder="your.email@example.com"
+                  inputMode="email"
+                  autoComplete="email"
                     className="w-full min-h-12 pl-9 pr-3 py-2 text-base rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-tn-blue"
                 />
               </div>
