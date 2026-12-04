@@ -48,6 +48,9 @@ model User {
   superTetQuestionReports SuperTetQuestionReport[]
   liveRegistrations LiveTestRegistration[]
   liveAttempts      LiveTestAttempt[]
+  boardExamAttempts BoardExamAttempt[]
+  boardEvaluations  BoardEvaluation[] @relation("BoardEvaluator")
+  boardAnnotations  BoardAnnotation[] @relation("BoardAnnotator")
 }
 
 model ExamCategory {
@@ -437,6 +440,205 @@ model SubscriptionPlan {
 
   subscriptions   Subscription[]
   payments        Payment[]
+}
+
+// ============================================================================
+// UP BOARD CLASS 10 WRITTEN PRACTICE EXAMINATION
+// Kept separate from Test/TestAttempt so CBT scoring and timers cannot be
+// affected by descriptive-paper workflows.
+// ============================================================================
+
+model BoardSubject {
+  id                   String           @id @default(cuid())
+  code                 String           @unique
+  name                 String
+  nameHindi            String?
+  isEnabled            Boolean          @default(true)
+  isOptional           Boolean          @default(false)
+  combinationGroup     String?
+  displayOrder         Int              @default(0)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+  papers               BoardExamPaper[]
+
+  @@index([isEnabled, displayOrder])
+}
+
+model BoardExamPaper {
+  id                   String             @id @default(cuid())
+  subjectId            String
+  title                String
+  paperCode            String             @unique
+  examinationYear      Int                @default(2027)
+  paperType            String             @default("MODEL_PAPER") // MODEL_PAPER, PREVIOUS_YEAR, FULL_SYLLABUS, CHAPTER_WISE, SCHEDULED
+  chapter              String?
+  medium               String             @default("HINDI") // HINDI, ENGLISH, BILINGUAL
+  maximumMarks         Float
+  durationMinutes      Int
+  readingTimeMinutes   Int                @default(15)
+  instructions         String             @default("[]")
+  questionPaperKey     String?
+  markingSchemeKey     String?
+  allowPaperDownload   Boolean            @default(false)
+  scheduledStartAt     DateTime?
+  submissionDeadlineAt DateTime?
+  uploadGraceMinutes   Int                @default(30)
+  accessType           String             @default("free") // free, premium
+  status               String             @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  sourceType           String             @default("INDEPENDENT_PRACTICE") // OFFICIAL_UPMSP, INDEPENDENT_PRACTICE
+  sourceUrl            String?
+  answerKeyReleaseAt   DateTime?
+  allowFractionalMarks Boolean            @default(true)
+  passPercentage       Float              @default(33)
+  createdBy            String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  subject              BoardSubject       @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  questions            BoardExamQuestion[]
+  attempts             BoardExamAttempt[]
+
+  @@index([subjectId, status, paperType])
+  @@index([scheduledStartAt])
+}
+
+model BoardExamQuestion {
+  id                   String             @id @default(cuid())
+  paperId              String
+  parentQuestionId     String?
+  questionNumber       String
+  title                String?
+  maximumMarks         Float
+  isOptional           Boolean            @default(false)
+  choiceGroup          String?
+  displayOrder         Int                @default(0)
+  markingGuidance      String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  paper                BoardExamPaper     @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  parent               BoardExamQuestion? @relation("BoardQuestionTree", fields: [parentQuestionId], references: [id])
+  children             BoardExamQuestion[] @relation("BoardQuestionTree")
+  questionMarks        BoardQuestionMark[]
+
+  @@unique([paperId, questionNumber])
+  @@index([paperId, displayOrder])
+}
+
+model BoardExamAttempt {
+  id                   String            @id @default(cuid())
+  paperId              String
+  userId               String
+  startedAt            DateTime          @default(now())
+  writingEndsAt        DateTime
+  uploadDeadlineAt     DateTime
+  submittedAt          DateTime?
+  status               String            @default("IN_PROGRESS") // IN_PROGRESS, UPLOAD_PENDING, SUBMITTED, UNDER_EVALUATION, EVALUATION_COMPLETED, RESULT_PUBLISHED, RESUBMISSION_REQUIRED
+  resubmissionAllowed  Boolean           @default(false)
+  receiptCode          String?           @unique
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  paper                BoardExamPaper    @relation(fields: [paperId], references: [id], onDelete: Restrict)
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answerSheet          BoardAnswerSheet?
+  evaluation           BoardEvaluation?
+  result               BoardResult?
+
+  @@unique([paperId, userId])
+  @@index([userId, status])
+  @@index([paperId, status])
+}
+
+model BoardAnswerSheet {
+  id                   String                 @id @default(cuid())
+  attemptId            String                 @unique
+  finalisedAt          DateTime?
+  pageCount            Int                    @default(0)
+  originalPdfKey       String?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  attempt              BoardExamAttempt       @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  pages                BoardAnswerSheetPage[]
+  annotations          BoardAnnotation[]
+}
+
+model BoardAnswerSheetPage {
+  id                   String           @id @default(cuid())
+  answerSheetId        String
+  storageKey           String           @unique
+  originalFilename     String
+  contentType          String
+  byteSize             Int
+  pageNumber           Int
+  rotation             Int              @default(0)
+  createdAt            DateTime         @default(now())
+  answerSheet          BoardAnswerSheet @relation(fields: [answerSheetId], references: [id], onDelete: Cascade)
+
+  @@unique([answerSheetId, pageNumber])
+  @@index([answerSheetId, pageNumber])
+}
+
+model BoardEvaluation {
+  id                   String              @id @default(cuid())
+  attemptId            String              @unique
+  evaluatorId          String
+  status               String              @default("DRAFT") // DRAFT, COMPLETED, PUBLISHED
+  overallFeedback      String?
+  strengths            String?
+  weaknesses           String?
+  improvementSuggestions String?
+  totalMarks           Float               @default(0)
+  checkedCopyKey       String?
+  publishedAt          DateTime?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  attempt              BoardExamAttempt    @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  evaluator            User                @relation("BoardEvaluator", fields: [evaluatorId], references: [id], onDelete: Restrict)
+  questionMarks        BoardQuestionMark[]
+
+  @@index([evaluatorId, status])
+}
+
+model BoardQuestionMark {
+  id                   String            @id @default(cuid())
+  evaluationId         String
+  questionId           String
+  obtainedMarks        Float
+  status               String            @default("UNATTEMPTED") // CORRECT, INCORRECT, PARTIAL, UNATTEMPTED
+  remarks              String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  evaluation           BoardEvaluation   @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  question             BoardExamQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([evaluationId, questionId])
+}
+
+model BoardAnnotation {
+  id                   String            @id @default(cuid())
+  answerSheetId        String
+  pageId               String?
+  evaluatorId          String
+  annotationJson       String            // vector operations; never changes original upload
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  answerSheet          BoardAnswerSheet  @relation(fields: [answerSheetId], references: [id], onDelete: Cascade)
+  evaluator            User              @relation("BoardAnnotator", fields: [evaluatorId], references: [id], onDelete: Restrict)
+
+  @@index([answerSheetId, pageId])
+}
+
+model BoardResult {
+  id                   String            @id @default(cuid())
+  attemptId            String            @unique
+  obtainedMarks        Float
+  maximumMarks         Float
+  percentage           Float
+  grade                String?
+  passed               Boolean
+  resultPdfKey         String?
+  publishedAt          DateTime          @default(now())
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+  attempt              BoardExamAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 }
 
 model Coupon {

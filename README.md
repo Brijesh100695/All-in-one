@@ -3,6 +3,18 @@
 
 ExamVerse AI is an enterprise-grade, evidence-backed exam preparation platform engineered specifically for Indian competitive, entrance, civil services, technical placement, and government recruitment exams.
 
+## UP Board Class 10 written-practice module
+
+The `feature/up-board-class-10-written-exam` branch adds an isolated descriptive-paper workflow. It does not alter CBT attempts, CBT timers, Cashfree checkout, or the existing entitlement policy.
+
+1. Apply the additive migration only in the intended environment: `npm --prefix server run prisma:migrate:deploy`.
+2. Seed the six initial Class 10 subjects: `npm --prefix server run seed:up-board`.
+3. Configure a **private** S3-compatible bucket (Cloudflare R2 is supported) using the `BOARD_STORAGE_*` names in `server/.env.example`. Never expose these values in Vercel client variables.
+4. Add bucket CORS only for the known frontend origin and permit `PUT`, `GET`, and `HEAD`; never make answer-sheet objects public. The server issues short-lived, ownership-checked URLs.
+5. Publish only papers whose model/previous-year provenance has been reviewed. Independently authored content must retain `INDEPENDENT_PRACTICE`; the portal never presents practice results as UPMSP results.
+
+Set an object-storage lifecycle rule for the institution's configured retention period. Configure malware scanning at the bucket/worker boundary where available; the application also restricts MIME type, checks file signatures, page count, object size, and ownership-bound paths.
+
 ---
 
 ## 🌟 Core Differentiation & Innovations

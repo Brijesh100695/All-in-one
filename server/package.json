@@ -16,6 +16,7 @@
     "seed:ssc-cgl": "tsx src/seed_ssc_cgl.ts",
     "import:ssc-cgl": "tsx src/scripts/import_ssc_cgl.ts",
     "admin:bootstrap": "tsx src/scripts/bootstrap_admin.ts",
+    "seed:up-board": "tsx src/scripts/seed_up_board_subjects.ts",
     "test": "tsx test/api.test.ts",
     "test:access": "node test/test-access-policy.test.cjs"
   },
