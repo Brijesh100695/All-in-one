@@ -25,6 +25,7 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [boardAvailable, setBoardAvailable] = useState(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,9 +38,10 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
     try {
       const res = await api.getExamDirectory();
       const activeList = (res.exams || []).filter((e) => !e.isComingSoon);
-      setExams(activeList);
+      setBoardAvailable(activeList.some((e) => e.slug === 'up-board-class-10'));
+      setExams(activeList.filter((e) => e.slug !== 'up-board-class-10'));
       const pendingPortal = localStorage.getItem('pending_target_exam')?.trim().toLowerCase();
-      if (pendingPortal === 'up-board-class-10') {
+      if (pendingPortal === 'up-board-class-10' && activeList.some((e) => e.slug === 'up-board-class-10')) {
         setSelectedExamId(pendingPortal);
         return;
       }
@@ -150,7 +152,7 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Standalone written-practice portal: it is deliberately not a CBT Exam row. */}
-            {!searchQuery.trim() || 'up board class 10 written exam'.includes(searchQuery.trim().toLowerCase()) ? (
+            {boardAvailable && (!searchQuery.trim() || 'up board class 10 written exam'.includes(searchQuery.trim().toLowerCase())) ? (
               <div
                 onClick={() => setSelectedExamId('up-board-class-10')}
                 className={`p-5 rounded-xl border-2 transition-all cursor-pointer bg-white shadow-xs hover:shadow-md ${
