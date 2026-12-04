@@ -2,10 +2,11 @@ import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { ensureUpBoardPortalRegistry, isUpBoardPortalLive, UP_BOARD_PORTAL_SLUG } from '../board-portal';
 
 /** UP Board written papers only. This router intentionally does not use CBT tables. */
 const router = Router();
-const PORTAL_SLUG = 'up-board-class-10';
+const PORTAL_SLUG = UP_BOARD_PORTAL_SLUG;
 const MAX_PAGES = Math.max(1, Number(process.env.BOARD_MAX_PAGES || 40));
 const MAX_FILE_BYTES = Math.max(1_000_000, Number(process.env.BOARD_MAX_FILE_BYTES || 15 * 1024 * 1024));
 const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
@@ -94,16 +95,24 @@ function attemptStatus(attempt: any, now = new Date()) {
 }
 function receipt() { return `UP10-${new Date().getFullYear()}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`; }
 
+async function livePortalOrNull() {
+  const portal = await ensureUpBoardPortalRegistry();
+  return isUpBoardPortalLive(portal) ? portal : null;
+}
+
 // Public landing content contains no student records or private URLs.
 router.get('/public', async (_req, res) => {
+  const portal = await livePortalOrNull();
+  if (!portal) return void res.status(404).json({ error: 'The UP Board written-practice portal is not currently published.' });
   const [subjects, papers] = await Promise.all([
     prisma.boardSubject.findMany({ where: { isEnabled: true }, orderBy: { displayOrder: 'asc' } }),
     prisma.boardExamPaper.findMany({ where: paperVisibleFilter(), include: { subject: true }, orderBy: { createdAt: 'desc' }, take: 12 }),
   ]);
-  res.json({ portal: { slug: PORTAL_SLUG, title: 'UP Board Class 10 — Board Exam 2027', officialNotice: 'Practice platform only. Results are not official UPMSP results.' }, subjects, papers: papers.map(serializePaper) });
+  res.json({ portal: { slug: PORTAL_SLUG, title: portal.title, shortName: portal.shortName, conductingBody: portal.conductingBody, officialWebsite: portal.officialWebsite, headline: portal.portalHeadline, description: portal.description, officialNotice: portal.latestNotification, noticeDate: portal.notificationDate, officialNoticeUrl: portal.officialNoticeUrl, accessMode: portal.accessMode }, subjects, papers: papers.map(serializePaper) });
 });
 
 router.get('/papers', authenticate, async (req, res) => {
+  if (!(await livePortalOrNull())) return void res.status(404).json({ error: 'The UP Board written-practice portal is not currently published.' });
   const type = cleanText(req.query.type).toUpperCase();
   const subjectId = cleanText(req.query.subjectId);
   const papers = await prisma.boardExamPaper.findMany({ where: { ...paperVisibleFilter(), ...(type ? { paperType: type } : {}), ...(subjectId ? { subjectId } : {}) }, include: { subject: true }, orderBy: [{ scheduledStartAt: 'asc' }, { createdAt: 'desc' }] });
@@ -170,6 +179,7 @@ router.get('/performance', authenticate, async (req, res) => {
 });
 
 router.post('/papers/:paperId/start', authenticate, async (req, res) => {
+  if (!(await livePortalOrNull())) return void res.status(409).json({ error: 'The UP Board written-practice portal is not currently available for new attempts.' });
   const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter() } });
   if (!paper) return res.status(404).json({ error: 'Published paper not found.' });
   if (!(await canAccessPaper(req, paper))) return res.status(403).json({ error: 'This premium paper requires an active plan explicitly covering it.' });

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prisma';
+import { ensureUpBoardPortalRegistry } from '../board-portal';
 
 const router = Router();
 
@@ -33,6 +34,7 @@ router.get('/categories', async (_req: Request, res: Response) => {
 // Search & list exams
 router.get('/directory', async (req: Request, res: Response) => {
   try {
+    await ensureUpBoardPortalRegistry();
     const { category, search } = req.query;
 
     const whereClause: any = {
