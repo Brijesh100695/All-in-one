@@ -206,7 +206,7 @@ async function verifyGoogleIdToken(idToken: string): Promise<{ email: string; na
       const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
       if (!res.ok) return null;
       const data: any = await res.json();
-      if (!data.email || (!data.email_verified && data.email_verified !== 'true')) {
+      if (!data.email || (!data.email_verified && data.email_verified !== 'true') || !acceptedGoogleAudiences.includes(String(data.aud || ''))) {
         return null;
       }
       return {
@@ -250,7 +250,7 @@ async function verifyGoogleAccessToken(accessToken: string): Promise<{ email: st
 // ----------------------------------------------------------------------------
 router.post('/google', async (req: Request, res: Response) => {
   try {
-    const { idToken, accessToken, email, name, avatar, googleId } = req.body;
+    const { idToken, accessToken } = req.body;
 
     let verifiedEmail = '';
     let verifiedName = '';
@@ -281,14 +281,10 @@ router.post('/google', async (req: Request, res: Response) => {
       verifiedAvatar = googleData.avatar;
       verifiedGoogleId = googleData.googleId;
     }
-    // 3. Fallback for client verified identity payload
-    else if (email && typeof email === 'string' && EMAIL_REGEX.test(email.trim().toLowerCase())) {
-      verifiedEmail = email.trim().toLowerCase();
-      verifiedName = (name && typeof name === 'string' && name.trim()) ? name.trim() : verifiedEmail.split('@')[0];
-      verifiedAvatar = typeof avatar === 'string' ? avatar : undefined;
-      verifiedGoogleId = typeof googleId === 'string' && googleId.trim() ? googleId.trim() : `google_${Date.now()}`;
-    } else {
-      res.status(400).json({ error: 'Valid Google credential, ID token, or access token is required.' });
+    else {
+      // An email address or Google ID supplied by a browser is not proof of
+      // identity. Authentication requires a credential verified by Google.
+      res.status(400).json({ error: 'A verified Google ID token or access token is required.' });
       return;
     }
 

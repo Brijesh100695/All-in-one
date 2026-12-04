@@ -38,6 +38,11 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
       const res = await api.getExamDirectory();
       const activeList = (res.exams || []).filter((e) => !e.isComingSoon);
       setExams(activeList);
+      const pendingPortal = localStorage.getItem('pending_target_exam')?.trim().toLowerCase();
+      if (pendingPortal === 'up-board-class-10') {
+        setSelectedExamId(pendingPortal);
+        return;
+      }
       if (activeList.length > 0) {
         const pre = activeList.find((e) => e.slug === currentUser?.targetExamId) || activeList[0];
         setSelectedExamId(pre.slug);
@@ -67,6 +72,8 @@ export const SelectExamPage: React.FC<SelectExamPageProps> = ({
     setError(null);
     try {
       const res = await api.selectTargetExam(selectedExamId);
+      localStorage.removeItem('pending_portal_slug');
+      localStorage.removeItem('pending_target_exam');
       onExamSelected(res.user);
     } catch (err: any) {
       setError(err.message || 'Failed to assign target examination.');

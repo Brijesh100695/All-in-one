@@ -68,11 +68,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
+
+  const changeMode = (nextMode: 'login' | 'register') => {
+    setMode(nextMode);
+    setError(null);
+    setExistingAccountEmail(null);
+    // Email intentionally stays in place so an existing student never needs
+    // to type it again after a duplicate-registration response.
+    setConfirmPassword('');
+    onModeChange?.(nextMode);
+  };
 
   useEffect(() => {
     if (!isOpen) return;
     setMode(initialMode);
     setError(null);
+    setExistingAccountEmail(null);
     setTargetExam(localStorage.getItem('pending_target_exam') || 'uptet');
   }, [initialMode, isOpen]);
 
@@ -156,16 +168,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Primary Google Sign-In Click Handler
   const handleGoogleClick = () => {
     setError(null);
-    executeGoogleAuth({
-      email: 'bm5961812@gmail.com',
-      name: 'Brijesh Maurya',
-      googleId: 'google_sub_bm5961812',
+    const google = (window as any).google;
+    if (!google?.accounts?.id) {
+      setError('Google Sign-In is still loading. Please wait a moment and try again.');
+      return;
+    }
+    // GIS returns an ID credential to the callback initialized above. Never
+    // send a browser-provided email or Google ID as a substitute credential.
+    google.accounts.id.prompt((notification: any) => {
+      if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+        setError('Google Sign-In could not open. Please allow Google sign-in or use email and password.');
+      }
     });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setExistingAccountEmail(null);
 
     if (mode === 'login') {
       if (!email.trim() || !password.trim()) {
@@ -237,6 +257,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onSuccess(res.user, false);
         onClose();
       } catch (err: any) {
+        if (String(err?.message || '').toLowerCase().includes('already exists')) {
+          setExistingAccountEmail(email.trim().toLowerCase());
+        }
         setError(err.message || 'Registration failed. Please try again.');
       } finally {
         setLoading(false);
@@ -305,14 +328,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="mb-6 grid grid-cols-2 rounded-lg border border-[#E2E8F0] bg-slate-50 p-1">
             <button
               type="button"
-              onClick={() => { setMode('login'); setError(null); onModeChange?.('login'); }}
+              onClick={() => changeMode('login')}
               className={`min-h-12 rounded-md px-3 text-sm font-semibold transition-colors ${mode === 'login' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               Sign In
             </button>
             <button
               type="button"
-              onClick={() => { setMode('register'); setError(null); onModeChange?.('register'); }}
+              onClick={() => changeMode('register')}
               className={`min-h-12 rounded-md px-3 text-sm font-semibold transition-colors ${mode === 'register' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
             >
               Register
@@ -325,6 +348,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
+          )}
+          {existingAccountEmail && (
+            <button type="button" onClick={() => changeMode('login')} className="w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-left text-xs font-semibold text-blue-800 hover:bg-blue-100">
+              An account already exists for {existingAccountEmail}. Click here to Sign In instead.
+            </button>
           )}
 
           {/* 1. Google Sign-In Button (Single Clean Professional Button) */}
