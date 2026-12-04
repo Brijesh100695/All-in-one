@@ -3,7 +3,7 @@ import { Activity, CalendarDays, CheckCircle2, CreditCard, FileText, Layers, Ref
 import { api } from '../api';
 import { User } from '../types';
 
-export type AdminSection = 'OVERVIEW' | 'EXAM_PORTALS' | 'MOCK_TESTS' | 'LIVE_TESTS' | 'STUDENTS_ACTIVITY' | 'MONETIZATION' | 'TRANSACTIONS' | 'QUEUE' | 'AI_GENERATOR' | 'AUDIT' | 'JEE_PYQ' | 'SUPER_TET_PYQ' | 'SETTINGS';
+export type AdminSection = 'OVERVIEW' | 'EXAM_PORTALS' | 'MOCK_TESTS' | 'LIVE_TESTS' | 'STUDENTS_ACTIVITY' | 'MONETIZATION' | 'TRANSACTIONS' | 'QUEUE' | 'AI_GENERATOR' | 'AUDIT' | 'JEE_PYQ' | 'SUPER_TET_PYQ' | 'UP_BOARD_WRITTEN' | 'SETTINGS';
 
 interface Props { currentUser?: User | null; onNavigate: (section: AdminSection) => void; }
 

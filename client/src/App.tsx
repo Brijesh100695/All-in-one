@@ -23,6 +23,7 @@ import { AdminRoute } from './components/AdminRoute';
 import { SelectExamPage } from './components/SelectExamPage';
 import { ExamPortalView } from './components/ExamPortalView';
 import { StudentLiveTests } from './components/StudentLiveTests';
+import { UpBoardWrittenPortal } from './components/UpBoardWrittenPortal';
 import { User, UserRole } from './types';
 import { api, getStoredToken } from './api';
 import { trackEvent, trackPageView } from './analytics';
@@ -37,6 +38,9 @@ const getInitialTab = (): NavTab => {
     }
     if (hash.includes('live-tests') || path.includes('live-tests')) {
       return 'live-tests';
+    }
+    if (hash.includes('up-board-class-10') || path.startsWith('/up-board-class-10')) {
+      return 'up-board';
     }
     if (hash.includes('select-exam') || path.includes('select-exam')) {
       return 'select-exam';
@@ -136,7 +140,10 @@ export const App: React.FC = () => {
         path.includes('control-center') ||
         path.includes('admin');
 
-      if (isLoginRoute) {
+      if (hash.startsWith('#/up-board-class-10') || path.startsWith('/up-board-class-10')) {
+        setIsAuthModalOpen(false);
+        setActiveTab('up-board');
+      } else if (isLoginRoute) {
         setAuthModalMode('login');
         setIsAuthModalOpen(true);
       } else if (isRegisterRoute) {
@@ -238,6 +245,11 @@ export const App: React.FC = () => {
             return;
           }
 
+          if (hash.startsWith('#/up-board-class-10') || path.startsWith('/up-board-class-10')) {
+            setActiveTab('up-board');
+            return;
+          }
+
           // Check for Cashfree Return URL query params
           const searchParams = new URLSearchParams(window.location.search);
           const returnOrderId = searchParams.get('cf_order_id') || searchParams.get('order_id');
@@ -301,7 +313,7 @@ export const App: React.FC = () => {
           setActiveTab('control-center');
         } else if (hash === '#/live-tests' || hash === '#live-tests' || path === '/live-tests') {
           setActiveTab('live-tests');
-        } else if (!hash.startsWith('#/exams/') && !path.startsWith('/exams/')) {
+        } else if (!hash.startsWith('#/exams/') && !path.startsWith('/exams/') && !hash.startsWith('#/up-board-class-10') && !path.startsWith('/up-board-class-10')) {
           setActiveTab('landing');
         }
       }
@@ -527,10 +539,10 @@ export const App: React.FC = () => {
   const isExamRunning = activeTab === 'test' && activeTestId;
   const isAdminCenter = activeTab === 'admin' || activeTab === 'control-center';
   const isAuthPage = isAuthModalOpen;
-  const useStudentSidebar = Boolean(currentUser && currentUser.role === 'STUDENT' && !isExamRunning && activeTab !== 'admin' && activeTab !== 'control-center');
+  const useStudentSidebar = Boolean(currentUser && currentUser.role === 'STUDENT' && !isExamRunning && activeTab !== 'admin' && activeTab !== 'control-center' && activeTab !== 'up-board');
   // The marketing footer belongs to public discovery pages only. Authenticated
   // LMS workspaces use their own full-height layout and persistent navigation.
-  const showPublicFooter = !initializing && (activeTab === 'landing' || (!currentUser && activeTab === 'live-tests'));
+  const showPublicFooter = !initializing && (activeTab === 'landing' || activeTab === 'up-board' || (!currentUser && activeTab === 'live-tests'));
 
   return (
     <div className="min-h-screen bg-tn-bg flex flex-col text-tn-text font-sans">
@@ -785,6 +797,13 @@ export const App: React.FC = () => {
                 portalSlug={selectedExamSlug}
                 onOpenAuthModal={openAuthPage}
                 onStartLiveExam={handleStartLiveExam}
+              />
+            )}
+
+            {activeTab === 'up-board' && (
+              <UpBoardWrittenPortal
+                publicOnly={!currentUser}
+                onLogin={() => openLoginForExam('up-board-class-10')}
               />
             )}
 

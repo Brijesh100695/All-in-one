@@ -1085,4 +1085,30 @@ export const api = {
   getSystemTime: async () => {
     return request<{ serverTimeUTC: string; timestamp: number; timezone: string; istFormatted: string }>('/live-tests/time');
   },
+
+  // UP Board Class 10 written-practice portal (separate from CBT APIs)
+  getBoardPublic: () => request<any>('/up-board-class-10/public'),
+  getBoardPapers: (params?: { type?: string; subjectId?: string }) => request<any>(`/up-board-class-10/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
+  getBoardAttempts: () => request<any>('/up-board-class-10/attempts'),
+  startBoardPaper: (paperId: string) => request<any>(`/up-board-class-10/papers/${paperId}/start`, { method: 'POST' }),
+  boardUploadIntent: (attemptId: string, file: File) => request<any>(`/up-board-class-10/attempts/${attemptId}/upload-intent`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size }) }),
+  completeBoardPage: (attemptId: string, file: File, storageKey: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/pages`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size, storageKey }) }),
+  updateBoardPages: (attemptId: string, pages: any[]) => request<any>(`/up-board-class-10/attempts/${attemptId}/pages`, { method: 'PATCH', body: JSON.stringify({ pages }) }),
+  deleteBoardPage: (attemptId: string, pageId: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/pages/${pageId}`, { method: 'DELETE' }),
+  submitBoardAttempt: (attemptId: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/submit`, { method: 'POST' }),
+  getBoardPageUrl: (attemptId: string, pageId: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/file/${pageId}`),
+  getBoardResult: (attemptId: string) => request<any>(`/up-board-class-10/attempts/${attemptId}/result`),
+  getBoardAdminOverview: () => request<any>('/up-board-class-10/admin/overview'),
+  getBoardSubjects: () => request<any>('/up-board-class-10/admin/subjects'),
+  createBoardSubject: (data: any) => request<any>('/up-board-class-10/admin/subjects', { method: 'POST', body: JSON.stringify(data) }),
+  updateBoardSubject: (id: string, data: any) => request<any>(`/up-board-class-10/admin/subjects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getBoardAdminPapers: () => request<any>('/up-board-class-10/admin/papers'),
+  createBoardPaper: (data: any) => request<any>('/up-board-class-10/admin/papers', { method: 'POST', body: JSON.stringify(data) }),
+  updateBoardPaper: (id: string, data: any) => request<any>(`/up-board-class-10/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  getBoardSubmissions: (status?: string) => request<any>(`/up-board-class-10/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  getBoardSubmission: (attemptId: string) => request<any>(`/up-board-class-10/admin/submissions/${attemptId}`),
+  saveBoardEvaluation: (attemptId: string, data: any) => request<any>(`/up-board-class-10/admin/submissions/${attemptId}/evaluation`, { method: 'POST', body: JSON.stringify(data) }),
+  saveBoardAnnotations: (attemptId: string, data: any) => request<any>(`/up-board-class-10/admin/submissions/${attemptId}/annotations`, { method: 'POST', body: JSON.stringify(data) }),
+  publishBoardResult: (attemptId: string) => request<any>(`/up-board-class-10/admin/submissions/${attemptId}/publish`, { method: 'POST' }),
+  requestBoardResubmission: (attemptId: string, message: string) => request<any>(`/up-board-class-10/admin/submissions/${attemptId}/resubmission`, { method: 'POST', body: JSON.stringify({ message }) }),
 };

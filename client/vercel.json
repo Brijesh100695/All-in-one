@@ -65,6 +65,10 @@
     { "source": "/gate-cs/mock-tests", "destination": "/seo/gate-cs-mock-tests.html" },
     { "source": "/ssc-cgl/mock-tests", "destination": "/seo/ssc-cgl-mock-tests.html" },
     {
+      "source": "/up-board-class-10",
+      "destination": "/seo/up-board-class-10.html"
+    },
+    {
       "source": "/api/:path*",
       "destination": "https://all-in-one-japb.onrender.com/api/:path*"
     },
