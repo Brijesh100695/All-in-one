@@ -22,10 +22,10 @@ const toIstInput = (value?: string | Date | null) => {
 
 const fromIstInput = (value: string) => value ? new Date(`${value}:00+05:30`).toISOString() : null;
 
-const blank = (subjectId = '') => ({
+const blank = (subjectId = '', registrationRequired = true) => ({
   subjectId, title: '', paperCode: '', examinationYear: 2026, paperType: 'MODEL_PAPER', examinationMode: 'WRITTEN', chapter: '', medium: 'HINDI',
   maximumMarks: 70, readingTimeMinutes: 15, durationMinutes: 195, finalUploadWindowSeconds: 120,
-  scheduledStartAt: '', submissionDeadlineAt: '', registrationOpenAt: '', registrationCloseAt: '', registrationRequired: true, instructions: '', accessType: 'free',
+  scheduledStartAt: '', submissionDeadlineAt: '', registrationOpenAt: '', registrationCloseAt: '', registrationRequired, instructions: '', accessType: 'free',
   allowPaperDownload: false, allowFractionalMarks: false, passPercentage: 33, negativeMarkingEnabled: false, negativeMarks: 0, questions: [] as any[],
 });
 
@@ -41,7 +41,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const isBoardEditor = true;
   const boardLabel = portal === 'up-board-class-10' ? 'UP Board Class 10' : 'CBSE Board Class 10';
   const [paper, setPaper] = useState<any>(null);
-  const [form, setForm] = useState<any>(blank(science?.id || subjects[0]?.id));
+  const [form, setForm] = useState<any>(blank(science?.id || subjects[0]?.id, portal !== 'up-board-class-10'));
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,7 +52,27 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   useEffect(() => {
     if (!form.subjectId && subjects.length) setForm((old: any) => ({ ...old, subjectId: science?.id || subjects[0].id }));
   }, [subjects, science?.id]);
-  useEffect(() => { setPaper(null); setForm(blank(science?.id || subjects[0]?.id)); setRetryFiles({}); setQueuedFiles({}); setNotice(''); setError(''); }, [portal]);
+  useEffect(() => {
+    // If subjects arrive after the editor mounts, keep the UP Board New
+    // Science flow fully populated instead of leaving a blank generic draft.
+    if (portal !== 'up-board-class-10' || paper || !science || form.title || form.paperCode) return;
+    setForm((old: any) => ({
+      ...old,
+      subjectId: science.id,
+      title: 'Carbon and Its Compounds — MCQ Test',
+      paperCode: 'UP-SCI-CH04-MCQ-01',
+      paperType: 'SCHEDULED',
+      examinationMode: 'ONLINE_MCQ',
+      registrationRequired: false,
+      chapter: 'Carbon and Its Compounds',
+      maximumMarks: 50,
+      durationMinutes: 60,
+      readingTimeMinutes: 0,
+      finalUploadWindowSeconds: 120,
+      questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })),
+    }));
+  }, [portal, paper, science?.id, form.title, form.paperCode]);
+  useEffect(() => { setPaper(null); setForm(blank(science?.id || subjects[0]?.id, portal !== 'up-board-class-10')); setRetryFiles({}); setQueuedFiles({}); setNotice(''); setError(''); }, [portal]);
 
   // The displayed values are IST local wall-clock values. Keep a live MCQ deadline
   // deterministic whenever an administrator selects a start time and duration.
@@ -116,7 +136,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const create = () => {
     setPaper(null);
     localStorage.removeItem(`board-admin-selected-paper:${portal}`);
-    setForm(blank(science?.id || subjects[0]?.id));
+    setForm(blank(science?.id || subjects[0]?.id, portal !== 'up-board-class-10'));
     setRetryFiles({});
     setQueuedFiles({});
     setNotice('');
@@ -135,7 +155,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     }
     setPaper(null);
     localStorage.removeItem(`board-admin-selected-paper:${portal}`);
-    setForm({ ...blank(science.id), title: 'Carbon and Its Compounds — MCQ Test', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'WRITTEN_MCQ', registrationRequired: false, chapter: 'Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
+    setForm({ ...blank(science.id, false), title: 'Carbon and Its Compounds — MCQ Test', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'ONLINE_MCQ', chapter: 'Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
     setRetryFiles({}); setQueuedFiles({}); setNotice('Science MCQ template created. Review all 50 answers against the private key before publication.'); setError('');
   };
   useEffect(() => {
@@ -188,6 +208,11 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
           const outcome = await upload(kind, file, uploadPaper);
           allUploadsSucceeded = allUploadsSucceeded && outcome.success;
           if (outcome.paper) uploadPaper = outcome.paper;
+          // Structured MCQ extraction is local/admin-side and must not be
+          // blocked by optional private storage being unavailable. The PDF is
+          // still reported as an upload failure and can be retried separately.
+          if (!outcome.success && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, uploadPaper);
+          if (!outcome.success && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, uploadPaper);
         }
         setNotice(allUploadsSucceeded
           ? `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Selected PDFs were uploaded and verified.`
@@ -244,7 +269,9 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       setNotice(`${assetLabels[kind]} selected. Save the draft to upload it securely.`);
       return;
     }
-    await upload(kind, file);
+    const outcome = await upload(kind, file);
+    if (!outcome.success && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, paper);
+    if (!outcome.success && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, paper);
   };
 
   const preview = async (kind: AssetKind) => {
