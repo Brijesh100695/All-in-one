@@ -661,7 +661,8 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
     );
   }
 
-  const isBoardPortal = selectedExam?.slug === 'up-board-class-10';
+  const isBoardPortal = ['up-board-class-10', 'cbse-class-10'].includes(selectedExam?.slug || '');
+  const boardPortalPath = isBoardPortal ? `/${selectedExam?.slug}` : `/exams/${selectedExam?.slug}`;
 
   return (
     <div className="space-y-6">
@@ -828,14 +829,14 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
                       <span>{selectedExam.shortName} Portal Configuration & Publishing</span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      ID: <span className="font-mono">{selectedExam.id}</span> • Slug: <span className="font-mono text-emerald-700">{isBoardPortal ? '/up-board-class-10' : `/exams/${selectedExam.slug}`}</span>
+                      ID: <span className="font-mono">{selectedExam.id}</span> • Slug: <span className="font-mono text-emerald-700">{boardPortalPath}</span>
                     </p>
                   </div>
                   
                   {/* Action Buttons: View Live Portal, Toggle Publish, Save Changes */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <a
-                      href={isBoardPortal ? '#/up-board-class-10' : `#/exams/${selectedExam.slug}`}
+                      href={`#${boardPortalPath}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
@@ -982,7 +983,7 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
                 </div>
               </div>
 
-              {isBoardPortal && <AdminUpBoardManager />}
+              {isBoardPortal && <AdminUpBoardManager initialPortal={selectedExam.slug as 'up-board-class-10' | 'cbse-class-10'} />}
               {/* Dynamic Pricing & Plan Manager for Selected Exam (Student Modal CMS) */}
               <div className={`${isBoardPortal ? 'hidden ' : ''}p-5 rounded-xl bg-white border border-slate-200 space-y-4`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
