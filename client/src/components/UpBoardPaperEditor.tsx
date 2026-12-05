@@ -9,12 +9,12 @@ const assetLabels: Record<AssetKind, string> = {
   MARKING_SCHEME: 'Marking Scheme PDF',
 };
 
-const toIstInput = (value?: string | null) => {
+const toIstInput = (value?: string | Date | null) => {
   if (!value) return '';
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(value)).reduce((out: any, part) => ({ ...out, [part.type]: part.value }), {});
+  }).formatToParts(new Date(value instanceof Date ? value.getTime() : value)).reduce((out: any, part) => ({ ...out, [part.type]: part.value }), {});
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 };
 
@@ -36,6 +36,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   onOpenSubmission: (id: string) => void;
 }) {
   const science = portal === 'up-board-class-10' ? subjects.find((subject) => subject.code === '931') : undefined;
+  const isBoardEditor = true;
   const boardLabel = portal === 'up-board-class-10' ? 'UP Board Class 10' : 'CBSE Board Class 10';
   const [paper, setPaper] = useState<any>(null);
   const [form, setForm] = useState<any>(blank(science?.id || subjects[0]?.id));
@@ -44,18 +45,34 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [retryFiles, setRetryFiles] = useState<Partial<Record<AssetKind, File>>>({});
+  const [queuedFiles, setQueuedFiles] = useState<Partial<Record<AssetKind, File>>>({});
 
   useEffect(() => {
     if (!form.subjectId && subjects.length) setForm((old: any) => ({ ...old, subjectId: science?.id || subjects[0].id }));
   }, [subjects, science?.id]);
-  useEffect(() => { setPaper(null); setForm(blank(science?.id || subjects[0]?.id)); setRetryFiles({}); setNotice(''); setError(''); }, [portal]);
+  useEffect(() => { setPaper(null); setForm(blank(science?.id || subjects[0]?.id)); setRetryFiles({}); setQueuedFiles({}); setNotice(''); setError(''); }, [portal]);
+
+  // The displayed values are IST local wall-clock values. Keep a live MCQ deadline
+  // deterministic whenever an administrator selects a start time and duration.
+  useEffect(() => {
+    if (form.examinationMode !== 'WRITTEN_MCQ' || !form.scheduledStartAt) return;
+    const duration = Number(form.durationMinutes);
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const deadline = toIstInput(new Date(new Date(`${form.scheduledStartAt}:00+05:30`).getTime() + duration * 60_000));
+    if (form.submissionDeadlineAt !== deadline) setForm((old: any) => ({ ...old, submissionDeadlineAt: deadline }));
+  }, [portal, form.examinationMode, form.scheduledStartAt, form.durationMinutes, form.submissionDeadlineAt]);
+  useEffect(() => {
+    if (form.examinationMode !== 'WRITTEN_MCQ' || !form.questions.length) return;
+    const total = form.questions.reduce((sum: number, question: any) => sum + Number(question.maximumMarks || 0), 0);
+    if (Number(form.maximumMarks) !== total) setForm((old: any) => ({ ...old, maximumMarks: total }));
+  }, [form.examinationMode, form.questions, form.maximumMarks]);
 
   const set = (key: string, value: any) => setForm((old: any) => ({ ...old, [key]: value }));
   const available = (kind: AssetKind) => kind === 'QUESTION_PAPER'
     ? paper?.questionPaperAvailable
     : kind === 'ANSWER_KEY' ? paper?.answerKeyAvailable : paper?.markingSchemeAvailable;
 
-  const select = (next: any) => {
+  const select = (next: any, preserveQueuedFiles = false) => {
     setPaper(next);
     localStorage.setItem(`board-admin-selected-paper:${portal}`, next.id);
     setForm({
@@ -65,6 +82,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       instructions: (next.instructions || []).join('\n'), questions: next.questions || [],
     });
     setRetryFiles({});
+    if (!preserveQueuedFiles) setQueuedFiles({});
     setNotice('');
     setError('');
   };
@@ -74,14 +92,25 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     localStorage.removeItem(`board-admin-selected-paper:${portal}`);
     setForm(blank(science?.id || subjects[0]?.id));
     setRetryFiles({});
+    setQueuedFiles({});
     setNotice('');
     setError('');
   };
   const createScienceMcq = () => {
+    if (!science) {
+      setError('Science subject (code 931) is not available yet. Retry the subject list before creating this paper.');
+      return;
+    }
+    const existing = papers.find((item) => item.paperCode === 'UP-SCI-CH04-MCQ-01');
+    if (existing) {
+      select(existing);
+      setNotice(`Existing Science MCQ draft selected: ${existing.paperCode}.`);
+      return;
+    }
     setPaper(null);
     localStorage.removeItem(`board-admin-selected-paper:${portal}`);
-    setForm({ ...blank(science?.id || subjects[0]?.id), title: 'UP Board Class 10 Science — Carbon and Its Compounds', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'WRITTEN_MCQ', chapter: 'Chapter 4 — Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, scheduledStartAt: '2026-12-06T10:00', submissionDeadlineAt: '2026-12-06T11:00', questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
-    setRetryFiles({}); setNotice('Science MCQ template created. Review all 50 answers against the private key before publication.'); setError('');
+    setForm({ ...blank(science.id), title: 'Carbon and Its Compounds — MCQ Test', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'WRITTEN_MCQ', chapter: 'Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
+    setRetryFiles({}); setQueuedFiles({}); setNotice('Science MCQ template created. Review all 50 answers against the private key before publication.'); setError('');
   };
   useEffect(() => {
     if (paper || !papers.length) return;
@@ -120,9 +149,23 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
         ? await api.updateBoardPaper(portal, paper.id, payload(status))
         : await api.createBoardPaper(portal, payload('DRAFT'));
       if (!result?.paper?.id) throw new Error('Draft was not confirmed by the server. Please retry before uploading PDFs.');
-      select(result.paper);
+      const pendingUploads = { ...queuedFiles };
+      select(result.paper, true);
       await onReload();
-      setNotice(status === 'PUBLISHED' ? `Paper ${result.paper.paperCode} published successfully.` : `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Private PDF uploads are now enabled.`);
+      if (status === 'DRAFT' && Object.keys(pendingUploads).length) {
+        let uploadPaper = result.paper;
+        let allUploadsSucceeded = true;
+        for (const [kind, file] of Object.entries(pendingUploads) as [AssetKind, File][]) {
+          const outcome = await upload(kind, file, uploadPaper);
+          allUploadsSucceeded = allUploadsSucceeded && outcome.success;
+          if (outcome.paper) uploadPaper = outcome.paper;
+        }
+        setNotice(allUploadsSucceeded
+          ? `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Selected PDFs were uploaded and verified.`
+          : `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Retry any PDF that could not be uploaded.`);
+      } else {
+        setNotice(status === 'PUBLISHED' ? `Paper ${result.paper.paperCode} published successfully.` : `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Private PDF uploads are now enabled.`);
+      }
     } catch (cause: any) {
       setError(cause.message || 'Unable to save the paper.');
     } finally {
@@ -130,19 +173,22 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     }
   };
 
-  const upload = async (kind: AssetKind, file?: File) => {
-    if (!file) return;
-    if (!paper) return setError('Save Draft first. Upload controls activate immediately after the draft is created.');
-    setRetryFiles((old) => ({ ...old, [kind]: file }));
-    if (file.type !== 'application/pdf' || file.size > 15 * 1024 * 1024) {
-      return setError('Choose a PDF file no larger than 15 MB.');
+  const validatePdf = async (file: File) => {
+    if ((file.type && file.type !== 'application/pdf') || !file.name.toLowerCase().endsWith('.pdf') || file.size > 15 * 1024 * 1024) {
+      throw new Error('Choose a PDF file no larger than 15 MB.');
     }
     const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-    if (String.fromCharCode(...signature) !== '%PDF') return setError('The file does not have a valid PDF signature.');
+    if (String.fromCharCode(...signature) !== '%PDF') throw new Error('The file does not have a valid PDF signature.');
+  };
+
+  const upload = async (kind: AssetKind, file?: File, targetPaper = paper): Promise<{ success: boolean; paper?: any }> => {
+    if (!file || !targetPaper) return { success: false };
+    setRetryFiles((old) => ({ ...old, [kind]: file }));
+    try { await validatePdf(file); } catch (cause: any) { setError(cause.message); return { success: false }; }
     setProgress((old) => ({ ...old, [kind]: 1 }));
     setError('');
     try {
-      const intent = await api.boardPaperAssetIntent(portal, paper.id, kind, file);
+      const intent = await api.boardPaperAssetIntent(portal, targetPaper.id, kind, file);
       await new Promise<void>((resolve, reject) => {
         const request = new XMLHttpRequest();
         request.open('PUT', intent.uploadUrl);
@@ -152,15 +198,31 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
         request.onerror = () => reject(new Error('Network upload failed. Please retry.'));
         request.send(file);
       });
-      const complete = await api.completeBoardPaperAsset(portal, paper.id, kind, file, intent.storageKey);
-      select({ ...paper, ...complete.paper, questions: paper.questions || form.questions });
+      const complete = await api.completeBoardPaperAsset(portal, targetPaper.id, kind, file, intent.storageKey);
+      const savedPaper = { ...targetPaper, ...complete.paper, questions: targetPaper.questions || form.questions };
+      select(savedPaper, true);
       await onReload();
+      setQueuedFiles((old) => { const { [kind]: _uploaded, ...rest } = old; return rest; });
       setProgress((old) => ({ ...old, [kind]: 100 }));
       setNotice(`${assetLabels[kind]} uploaded and verified.`);
+      return { success: true, paper: savedPaper };
     } catch (cause: any) {
       setProgress((old) => ({ ...old, [kind]: 0 }));
       setError(cause.message || 'Upload failed. Retry the selected file.');
+      return { success: false };
     }
+  };
+
+  const chooseFile = async (kind: AssetKind, file?: File) => {
+    if (!file) return;
+    try { await validatePdf(file); } catch (cause: any) { setError(cause.message); return; }
+    if (!paper) {
+      setQueuedFiles((old) => ({ ...old, [kind]: file }));
+      setError('');
+      setNotice(`${assetLabels[kind]} selected. Save the draft to upload it securely.`);
+      return;
+    }
+    await upload(kind, file);
   };
 
   const preview = async (kind: AssetKind) => {
@@ -181,6 +243,9 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     ['readingTimeMinutes', 'Reading time (minutes)'], ['durationMinutes', 'Total duration (minutes)'],
     ['finalUploadWindowSeconds', 'Final upload window (seconds)'],
   ];
+  const uploadOpensAt = form.submissionDeadlineAt
+    ? toIstInput(new Date(new Date(`${form.submissionDeadlineAt}:00+05:30`).getTime() - Number(form.finalUploadWindowSeconds || 0) * 1_000))
+    : '';
 
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
@@ -196,13 +261,14 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
         <div className="mb-5 flex items-center justify-between"><div><h3 className="text-lg font-bold">{paper ? 'Edit question paper' : 'Create question paper draft'}</h3><p className="text-sm text-slate-500">All schedule entries are saved in IST.</p></div><span className="rounded bg-slate-100 px-2 py-1 text-xs font-bold">{paper?.status || 'NEW'}</span></div>
         <div className="grid gap-4 sm:grid-cols-2">{inputFields.map(([key, label]) => <label key={key} className="text-sm font-semibold text-slate-700">{label}{key === 'subjectId' ? <select value={form.subjectId} onChange={(event) => set(key, event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="">Select subject</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · {subject.code}</option>)}</select> : <input required value={form[key]} onChange={(event) => set(key, event.target.value)} type={['examinationYear', 'maximumMarks', 'readingTimeMinutes', 'durationMinutes', 'finalUploadWindowSeconds'].includes(key) ? 'number' : 'text'} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" />}</label>)}
           <label className="text-sm font-semibold text-slate-700">Start time (IST)<input type="datetime-local" value={form.scheduledStartAt} onChange={(event) => set('scheduledStartAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
-          <label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
+          <label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" readOnly={portal === 'up-board-class-10' && form.examinationMode === 'WRITTEN_MCQ'} value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm read-only:bg-slate-50" /></label>
         </div>
+        {uploadOpensAt && <p className="mt-2 text-xs font-medium text-slate-600">Final PDF upload opens at <b>{uploadOpensAt.replace('T', ' ')} IST</b> and the deadline is calculated from the selected duration.</p>}
         <div className="mt-4 grid gap-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4 sm:grid-cols-3"><label className="text-sm font-semibold text-slate-700">Examination mode<select value={form.examinationMode} onChange={(event) => set('examinationMode', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="WRITTEN_MCQ">Written MCQ answer-sheet examination</option><option value="WRITTEN">Written / subjective examination</option></select></label><label className="flex items-center gap-2 pt-6 text-sm font-semibold text-slate-700"><input type="checkbox" checked={Boolean(form.negativeMarkingEnabled)} onChange={(event) => set('negativeMarkingEnabled', event.target.checked)} />Enable negative marking</label><label className="text-sm font-semibold text-slate-700">Negative marks per incorrect answer<input disabled={!form.negativeMarkingEnabled} min="0" step="0.25" type="number" value={form.negativeMarks} onChange={(event) => set('negativeMarks', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm disabled:bg-slate-100" /></label></div>
         <label className="mt-4 block text-sm font-semibold text-slate-700">Instructions<textarea value={form.instructions} onChange={(event) => set('instructions', event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" placeholder="One instruction per line" /></label>
         {form.examinationMode === 'WRITTEN_MCQ' && <section className="mt-6 rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-bold">MCQ answer key — administrator only</h4><p className="text-sm text-slate-500">Enter or review the correct option against the private Answer Key PDF. Students never receive these values.</p></div><button type="button" onClick={createMcqRows} className="rounded border border-blue-300 px-3 py-2 text-sm font-bold text-blue-700">Create 50 answer rows</button></div>{form.questions.length > 0 && <div className="mt-4 max-h-[480px] overflow-auto"><table className="w-full min-w-[620px] text-left text-sm"><thead className="sticky top-0 bg-white text-slate-500"><tr><th className="p-2">Question</th><th>Correct option</th><th>Marks</th><th>Optional explanation</th></tr></thead><tbody>{form.questions.map((question: any, index: number) => <tr key={index} className="border-t"><td className="p-2 font-semibold">{question.questionNumber}</td><td><select value={question.correctOption || ''} onChange={(event) => updateQuestion(index, 'correctOption', event.target.value)} className="rounded border p-1.5"><option value="">Choose</option>{['A', 'B', 'C', 'D'].map((option) => <option key={option}>{option}</option>)}</select></td><td><input min="0" step="0.25" type="number" value={question.maximumMarks} onChange={(event) => updateQuestion(index, 'maximumMarks', event.target.value)} className="w-20 rounded border p-1.5" /></td><td><input value={question.markingGuidance || ''} onChange={(event) => updateQuestion(index, 'markingGuidance', event.target.value)} className="w-full rounded border p-1.5" placeholder="Optional explanation" /></td></tr>)}</tbody></table></div>}{form.questions.length !== 50 && <p className="mt-3 text-sm text-amber-800">A live MCQ paper requires exactly 50 reviewed answer rows before publication.</p>}</section>}
-        <section className="mt-6"><div className="mb-3"><h4 className="text-base font-bold">Private PDF uploads</h4><p className="text-sm text-slate-500">{paper ? `Saved draft: ${paper.paperCode} · Secure ID ${paper.id}` : 'Create or select a paper draft to upload PDFs.'}</p></div><div className="grid gap-3 md:grid-cols-3">{(Object.keys(assetLabels) as AssetKind[]).map((kind) => <div key={kind} className={`rounded-xl border p-4 ${paper ? 'border-slate-300' : 'border-slate-200 bg-slate-50 opacity-70'}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (paper) upload(kind, event.dataTransfer.files?.[0]); }}><b className="block text-sm">{assetLabels[kind]}</b><p className="my-2 text-xs text-slate-500">PDF · 15 MB maximum · {available(kind) ? 'Verified' : kind === 'QUESTION_PAPER' ? 'Required before publishing' : 'Optional private administration file'}</p><input id={`${kind}-${paper?.id || 'new'}`} disabled={!paper} type="file" accept="application/pdf" className="hidden" onChange={(event) => upload(kind, event.target.files?.[0])} /><div className="flex flex-wrap gap-2"><label htmlFor={`${kind}-${paper?.id || 'new'}`} className={`rounded px-3 py-2 text-xs font-bold text-white ${paper ? 'cursor-pointer bg-[#2563EB]' : 'cursor-not-allowed bg-slate-400'}`}>{available(kind) ? 'Replace PDF' : 'Upload PDF'}</label>{available(kind) && <button onClick={() => preview(kind)} className="rounded border px-3 py-2 text-xs font-bold">Preview</button>}{retryFiles[kind] && progress[kind] === 0 && paper && <button onClick={() => upload(kind, retryFiles[kind])} className="rounded border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">Retry</button>}</div>{progress[kind] > 0 && <div className="mt-3 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-blue-600" style={{ width: `${progress[kind]}%` }} /></div>}</div>)}</div></section>
-        <footer className="mt-6 flex flex-wrap gap-3 border-t pt-4"><button disabled={busy} onClick={() => save('DRAFT')} className="rounded-lg bg-[#111B35] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save Draft</button><button disabled={busy || !paper?.questionPaperAvailable} onClick={() => save('PUBLISHED')} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Publish</button>{paper && <button disabled={busy} onClick={() => save('ARCHIVED')} className="rounded-lg border border-amber-300 px-4 py-2.5 text-sm font-bold text-amber-800 disabled:opacity-50">Archive</button>}</footer>
+        <section className="mt-6"><div className="mb-3"><h4 className="text-base font-bold">Private PDF uploads</h4><p className="text-sm text-slate-500">{paper ? `Saved draft: ${paper.paperCode} · Secure ID ${paper.id}` : 'Create or select a paper draft to upload PDFs. You may select PDFs now; they upload automatically after the draft is saved.'}</p></div><div className="grid gap-3 md:grid-cols-3">{(Object.keys(assetLabels) as AssetKind[]).map((kind) => <div key={kind} className={`rounded-xl border p-4 ${paper || isBoardEditor ? 'border-slate-300' : 'border-slate-200 bg-slate-50 opacity-70'}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (paper || isBoardEditor) chooseFile(kind, event.dataTransfer.files?.[0]); }}><b className="block text-sm">{assetLabels[kind]}</b><p className="my-2 text-xs text-slate-500">PDF · 15 MB maximum · {available(kind) ? 'Verified' : queuedFiles[kind] ? 'Selected — uploads after draft save' : kind === 'QUESTION_PAPER' ? 'Required before publishing' : 'Optional private administration file'}</p><input id={`${kind}-${paper?.id || 'new'}`} disabled={!paper && !isBoardEditor} type="file" accept="application/pdf" className="hidden" onChange={(event) => chooseFile(kind, event.target.files?.[0])} /><div className="flex flex-wrap gap-2"><label htmlFor={`${kind}-${paper?.id || 'new'}`} className={`rounded px-3 py-2 text-xs font-bold text-white ${paper || isBoardEditor ? 'cursor-pointer bg-[#2563EB]' : 'cursor-not-allowed bg-slate-400'}`}>{available(kind) ? 'Replace PDF' : paper ? 'Upload PDF' : 'Select PDF'}</label>{available(kind) && <button onClick={() => preview(kind)} className="rounded border px-3 py-2 text-xs font-bold">Preview</button>}{retryFiles[kind] && progress[kind] === 0 && paper && <button onClick={() => upload(kind, retryFiles[kind])} className="rounded border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">Retry</button>}</div>{progress[kind] > 0 && <div className="mt-3 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-blue-600" style={{ width: `${progress[kind]}%` }} /></div>}</div>)}</div></section>
+        <footer className="sticky bottom-0 z-10 mt-6 flex flex-wrap gap-3 border-t bg-white/95 py-4 backdrop-blur"><button disabled={busy} onClick={() => save('DRAFT')} className="rounded-lg bg-[#111B35] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save Draft</button><button disabled={!paper?.questionPaperAvailable} onClick={() => preview('QUESTION_PAPER')} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-800 disabled:opacity-50">Preview</button><button disabled={busy || !paper?.questionPaperAvailable} onClick={() => save('PUBLISHED')} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Publish</button>{paper && <button disabled={busy} onClick={() => save('ARCHIVED')} className="rounded-lg border border-amber-300 px-4 py-2.5 text-sm font-bold text-amber-800 disabled:opacity-50">Archive</button>}</footer>
       </main>
     </div>
   </div>;
