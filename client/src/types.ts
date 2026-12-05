@@ -8,6 +8,7 @@ export interface User {
   avatar?: string;
   studentId?: string;
   targetExamId?: string;
+  boardAssignment?: 'UP_BOARD_CLASS_10' | 'CBSE_CLASS_10';
   examSelectedAt?: string;
   authProvider?: string;
   referralCode?: string;

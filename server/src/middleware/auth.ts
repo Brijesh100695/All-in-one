@@ -12,6 +12,7 @@ export interface AuthUser {
   role: 'STUDENT' | 'ADMIN' | 'CONTENT_REVIEWER' | 'INSTITUTION_ADMIN';
   studentId?: string;
   targetExamId?: string;
+  boardAssignment?: 'UP_BOARD_CLASS_10' | 'CBSE_CLASS_10';
   examSelectedAt?: string;
   avatar?: string;
   referralCode?: string;
@@ -70,6 +71,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
           role: true,
           studentId: true,
           targetExamId: true,
+          boardAssignment: true,
           avatar: true,
           referralCode: true,
           referralCredits: true,
@@ -93,6 +95,7 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
         role: effectiveRole,
         studentId: dbUser.studentId || undefined,
         targetExamId: dbUser.targetExamId || undefined,
+        boardAssignment: dbUser.boardAssignment || undefined,
         avatar: dbUser.avatar || undefined,
         referralCode: dbUser.referralCode || undefined,
         referralCredits: dbUser.referralCredits || 0,

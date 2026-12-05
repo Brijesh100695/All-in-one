@@ -63,7 +63,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const boardPortal = exams.find((ex) => ex.slug === 'up-board-class-10');
   const boardVisible = Boolean(boardPortal && !boardPortal.isComingSoon);
   const filteredExams = exams.filter((ex) => {
-    if (ex.slug === 'up-board-class-10') return false;
+    if (ex.slug === 'up-board-class-10' || ex.slug === 'cbse-class-10') return false;
     if (selectedCategory !== 'ALL' && ex.category?.code !== selectedCategory) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -147,8 +147,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div id="all-mobile-exams" className="space-y-3">
             {boardVisible && (!searchQuery.trim() || 'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase())) && (
               <article className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm" style={{ borderTopWidth: '3px', borderTopColor: '#2563EB' }}>
-                <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Written examination practice</p><h3 className="mt-1 text-base font-extrabold text-slate-900">{boardPortal?.title}</h3><p className="mt-1 text-xs leading-5 text-slate-600">{boardPortal?.portalHeadline || boardPortal?.description}</p></div><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">PORTAL ACTIVE</span></div>
-                <button type="button" onClick={onOpenUpBoard} className="mt-3 flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-sm font-semibold text-white">Open UP Board Written Portal <ArrowRight className="h-4 w-4" /></button>
+                <div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-wider text-blue-700">Written examination practice</p><h3 className="mt-1 text-base font-extrabold text-slate-900">Board Exams — Class 10</h3><p className="mt-1 text-xs leading-5 text-slate-600">UP Board &amp; CBSE Board · Written model papers, handwritten answer sheets, manual checking and reports.</p></div><span className="rounded-full bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700">PORTAL ACTIVE</span></div>
+                <button type="button" onClick={onOpenUpBoard} className="mt-3 flex min-h-12 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-sm font-semibold text-white">Choose your Board <ArrowRight className="h-4 w-4" /></button>
               </article>
             )}
             {loading ? (

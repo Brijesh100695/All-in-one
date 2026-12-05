@@ -1,12 +1,12 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import { BoardAssignment } from '@prisma/client';
 import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
-import { ensureUpBoardPortalRegistry, isUpBoardPortalLive, UP_BOARD_PORTAL_SLUG } from '../board-portal';
+import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../board-portal';
 
-/** UP Board written papers only. This router intentionally does not use CBT tables. */
+/** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
-const PORTAL_SLUG = UP_BOARD_PORTAL_SLUG;
 const MAX_PAGES = Math.max(1, Number(process.env.BOARD_MAX_PAGES || 40));
 const MAX_FILE_BYTES = Math.max(1_000_000, Number(process.env.BOARD_MAX_FILE_BYTES || 15 * 1024 * 1024));
 const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
@@ -14,6 +14,8 @@ const staffRoles = ['ADMIN', 'CONTENT_REVIEWER'];
 const cleanText = (value: unknown, max = 4000) => String(value || '').trim().slice(0, max);
 const userId = (req: Request) => req.user!.id;
 const isStaff = (req: Request) => staffRoles.includes(req.user?.role || '');
+const boardFor = (req: Request): BoardAssignment => req.baseUrl.includes('/cbse-class-10') ? 'CBSE_CLASS_10' : 'UP_BOARD_CLASS_10';
+const portalFor = (req: Request) => BOARD_PORTALS[boardFor(req)];
 
 function parseList(value?: string | null): string[] {
   try { const valueJson = JSON.parse(value || '[]'); return Array.isArray(valueJson) ? valueJson.filter((v) => typeof v === 'string') : []; } catch { return []; }
@@ -84,7 +86,7 @@ async function inspectObject(key: string, contentType: string, expectedBytes: nu
   return length;
 }
 
-function paperVisibleFilter() { return { status: 'PUBLISHED' }; }
+function paperVisibleFilter(req: Request) { return { status: 'PUBLISHED', board: boardFor(req) }; }
 function serializePaper(paper: any) {
   return { ...paper, instructions: parseList(paper.instructions), questionPaperAvailable: Boolean(paper.questionPaperKey), markingSchemeAvailable: Boolean(paper.markingSchemeKey) };
 }
@@ -93,41 +95,53 @@ function attemptStatus(attempt: any, now = new Date()) {
   if (now > attempt.uploadDeadlineAt) return 'UPLOAD_PENDING';
   return attempt.status;
 }
-function receipt() { return `UP10-${new Date().getFullYear()}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`; }
+function receipt(req: Request) { return `${boardFor(req) === 'CBSE_CLASS_10' ? 'CBSE10' : 'UP10'}-${new Date().getFullYear()}-${crypto.randomBytes(5).toString('hex').toUpperCase()}`; }
 
-async function livePortalOrNull() {
-  const portal = await ensureUpBoardPortalRegistry();
-  return isUpBoardPortalLive(portal) ? portal : null;
+async function livePortalOrNull(req: Request) {
+  const portal = await ensureBoardPortalRegistry(boardFor(req));
+  return isBoardPortalLive(portal) ? portal : null;
 }
 
 // Public landing content contains no student records or private URLs.
-router.get('/public', async (_req, res) => {
-  const portal = await livePortalOrNull();
-  if (!portal) return void res.status(404).json({ error: 'The UP Board written-practice portal is not currently published.' });
+router.get('/public', async (req, res) => {
+  const portal = await livePortalOrNull(req);
+  if (!portal) return void res.status(404).json({ error: 'This board written-practice portal is not currently published.' });
   const [subjects, papers] = await Promise.all([
-    prisma.boardSubject.findMany({ where: { isEnabled: true }, orderBy: { displayOrder: 'asc' } }),
-    prisma.boardExamPaper.findMany({ where: paperVisibleFilter(), include: { subject: true }, orderBy: { createdAt: 'desc' }, take: 12 }),
+    prisma.boardSubject.findMany({ where: { board: boardFor(req), isEnabled: true }, orderBy: { displayOrder: 'asc' } }),
+    prisma.boardExamPaper.findMany({ where: paperVisibleFilter(req), include: { subject: true }, orderBy: { createdAt: 'desc' }, take: 12 }),
   ]);
-  res.json({ portal: { slug: PORTAL_SLUG, title: portal.title, shortName: portal.shortName, conductingBody: portal.conductingBody, officialWebsite: portal.officialWebsite, headline: portal.portalHeadline, description: portal.description, officialNotice: portal.latestNotification, noticeDate: portal.notificationDate, officialNoticeUrl: portal.officialNoticeUrl, accessMode: portal.accessMode }, subjects, papers: papers.map(serializePaper) });
+  res.json({ portal: { slug: portalFor(req).slug, title: portal.title, shortName: portal.shortName, conductingBody: portal.conductingBody, officialWebsite: portal.officialWebsite, headline: portal.portalHeadline, description: portal.description, officialNotice: portal.latestNotification, noticeDate: portal.notificationDate, officialNoticeUrl: portal.officialNoticeUrl, accessMode: portal.accessMode }, subjects, papers: papers.map(serializePaper) });
+});
+
+// Authentication and membership are both database-authoritative. This is
+// intentionally before every private student and staff route below.
+router.use(authenticate, async (req, res, next) => {
+  if (isStaff(req)) return next();
+  const user = await prisma.user.findUnique({ where: { id: userId(req) }, select: { boardAssignment: true } });
+  if (user?.boardAssignment !== boardFor(req)) {
+    const assigned = user?.boardAssignment === 'UP_BOARD_CLASS_10' ? 'UP Board Class 10' : user?.boardAssignment === 'CBSE_CLASS_10' ? 'CBSE Board Class 10' : null;
+    return void res.status(403).json({ error: assigned ? `Your account is registered with ${assigned}. Please continue to your assigned board.` : 'Choose and confirm your board before accessing written examinations.', assignedBoard: user?.boardAssignment || null });
+  }
+  next();
 });
 
 router.get('/papers', authenticate, async (req, res) => {
-  if (!(await livePortalOrNull())) return void res.status(404).json({ error: 'The UP Board written-practice portal is not currently published.' });
+  if (!(await livePortalOrNull(req))) return void res.status(404).json({ error: 'This board written-practice portal is not currently published.' });
   const type = cleanText(req.query.type).toUpperCase();
   const subjectId = cleanText(req.query.subjectId);
-  const papers = await prisma.boardExamPaper.findMany({ where: { ...paperVisibleFilter(), ...(type ? { paperType: type } : {}), ...(subjectId ? { subjectId } : {}) }, include: { subject: true }, orderBy: [{ scheduledStartAt: 'asc' }, { createdAt: 'desc' }] });
+  const papers = await prisma.boardExamPaper.findMany({ where: { ...paperVisibleFilter(req), ...(type ? { paperType: type } : {}), ...(subjectId ? { subjectId } : {}) }, include: { subject: true }, orderBy: [{ scheduledStartAt: 'asc' }, { createdAt: 'desc' }] });
   const attempts = await prisma.boardExamAttempt.findMany({ where: { userId: userId(req), paperId: { in: papers.map((p) => p.id) } }, select: { paperId: true, id: true, status: true, writingEndsAt: true, uploadDeadlineAt: true, submittedAt: true } });
   res.json({ papers: papers.map((paper) => ({ ...serializePaper(paper), access: paper.accessType === 'free' || isStaff(req) ? 'allowed' : 'locked', attempt: attempts.find((a) => a.paperId === paper.id) })) });
 });
 
 router.get('/attempts', authenticate, async (req, res) => {
-  const attempts = await prisma.boardExamAttempt.findMany({ where: { userId: userId(req) }, include: { paper: { include: { subject: true } }, answerSheet: true, result: true }, orderBy: { updatedAt: 'desc' } });
+  const attempts = await prisma.boardExamAttempt.findMany({ where: { userId: userId(req), paper: { board: boardFor(req) } }, include: { paper: { include: { subject: true } }, answerSheet: true, result: true }, orderBy: { updatedAt: 'desc' } });
   res.json({ attempts: attempts.map((a) => ({ ...a, status: attemptStatus(a), uploadedPageCount: a.answerSheet?.pageCount || 0 })) });
 });
 
 router.post('/papers/:paperId/start', authenticate, async (req, res) => {
-  if (!(await livePortalOrNull())) return void res.status(409).json({ error: 'The UP Board written-practice portal is not currently available for new attempts.' });
-  const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter() } });
+  if (!(await livePortalOrNull(req))) return void res.status(409).json({ error: 'This board written-practice portal is not currently available for new attempts.' });
+  const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter(req) } });
   if (!paper) return res.status(404).json({ error: 'Published paper not found.' });
   if (!(await canAccessPaper(req, paper))) return res.status(403).json({ error: 'This premium paper requires an active plan explicitly covering it.' });
   const now = new Date();
@@ -146,7 +160,7 @@ router.post('/papers/:paperId/start', authenticate, async (req, res) => {
 });
 
 router.post('/attempts/:attemptId/upload-intent', authenticate, async (req, res) => {
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req) }, include: { answerSheet: { include: { pages: true } } } });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } } } });
   if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
   if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Final submission is locked.' });
   if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The upload deadline has passed.' });
@@ -154,18 +168,18 @@ router.post('/attempts/:attemptId/upload-intent', authenticate, async (req, res)
   if (!allowedTypes.has(contentType) || !size || size > MAX_FILE_BYTES || !name) return res.status(400).json({ error: `Only PDF/JPG/PNG/WebP/HEIC files up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB are accepted.` });
   if ((attempt.answerSheet?.pages.length || 0) >= MAX_PAGES) return res.status(400).json({ error: `Maximum ${MAX_PAGES} answer-sheet pages allowed.` });
   const ext = contentType === 'application/pdf' ? 'pdf' : contentType.split('/')[1].replace('jpeg', 'jpg');
-  const key = `board/private/${attempt.userId}/${attempt.id}/${crypto.randomUUID()}.${ext}`;
+  const key = `board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/${crypto.randomUUID()}.${ext}`;
   try { res.json({ storageKey: key, uploadUrl: presignObject('PUT', key, contentType, 900), requiredHeaders: { 'Content-Type': contentType }, maxBytes: MAX_FILE_BYTES }); }
   catch (error: any) { res.status(503).json({ error: error.message || 'Private upload storage is unavailable.' }); }
 });
 
 router.post('/attempts/:attemptId/pages', authenticate, async (req, res) => {
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req) }, include: { answerSheet: { include: { pages: true } } } });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } } } });
   if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
   if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Final submission is locked.' });
   if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The upload deadline has passed.' });
   const storageKey = cleanText(req.body.storageKey, 500); const contentType = cleanText(req.body.contentType).toLowerCase(); const filename = cleanText(req.body.filename, 120); const expectedBytes = Number(req.body.byteSize || 0);
-  if (!storageKey.startsWith(`board/private/${attempt.userId}/${attempt.id}/`) || !allowedTypes.has(contentType) || !filename) return res.status(400).json({ error: 'Invalid uploaded-file reference.' });
+  if (!storageKey.startsWith(`board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/`) || !allowedTypes.has(contentType) || !filename) return res.status(400).json({ error: 'Invalid uploaded-file reference.' });
   if ((attempt.answerSheet?.pages.length || 0) >= MAX_PAGES) return res.status(400).json({ error: 'Page limit reached.' });
   try {
     const byteSize = await inspectObject(storageKey, contentType, expectedBytes);
@@ -182,7 +196,7 @@ router.post('/attempts/:attemptId/pages', authenticate, async (req, res) => {
 });
 
 router.patch('/attempts/:attemptId/pages', authenticate, async (req, res) => {
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req) }, include: { answerSheet: true } });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: true } });
   if (!attempt?.answerSheet) return res.status(404).json({ error: 'Answer sheet not found.' });
   if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Final submission is locked.' });
   const pages = Array.isArray(req.body.pages) ? req.body.pages : [];
@@ -194,20 +208,20 @@ router.patch('/attempts/:attemptId/pages', authenticate, async (req, res) => {
 });
 
 router.delete('/attempts/:attemptId/pages/:pageId', authenticate, async (req, res) => {
-  const page = await prisma.boardAnswerSheetPage.findFirst({ where: { id: req.params.pageId, answerSheet: { attempt: { id: req.params.attemptId, userId: userId(req), submittedAt: null } } } });
+  const page = await prisma.boardAnswerSheetPage.findFirst({ where: { id: req.params.pageId, answerSheet: { attempt: { id: req.params.attemptId, userId: userId(req), submittedAt: null, paper: { board: boardFor(req) } } } } });
   if (!page) return res.status(404).json({ error: 'Editable page not found.' });
   await prisma.$transaction(async (tx) => { await tx.boardAnswerSheetPage.delete({ where: { id: page.id } }); const rest = await tx.boardAnswerSheetPage.findMany({ where: { answerSheetId: page.answerSheetId }, orderBy: { pageNumber: 'asc' } }); await Promise.all(rest.map((p, i) => tx.boardAnswerSheetPage.update({ where: { id: p.id }, data: { pageNumber: i + 1 } }))); await tx.boardAnswerSheet.update({ where: { id: page.answerSheetId }, data: { pageCount: rest.length } }); });
   res.json({ success: true });
 });
 
 router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req) }, include: { answerSheet: { include: { pages: true } }, paper: true } });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } }, paper: true } });
   if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
   if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Already finally submitted.' });
   if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'Submission deadline has passed.' });
   if (!attempt.answerSheet?.pages.length) return res.status(400).json({ error: 'Upload at least one answer-sheet page before final submission.' });
   const updated = await prisma.$transaction(async (tx) => {
-    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt: new Date(), status: 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt() } });
+    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt: new Date(), status: 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt(req) } });
     await tx.boardAnswerSheet.update({ where: { id: attempt.answerSheet!.id }, data: { finalisedAt: new Date() } });
     await tx.liveTestNotification.create({ data: { userId: userId(req), title: 'Answer sheet submitted', message: `${attempt.paper.title} was submitted successfully.`, type: 'BOARD_SUBMITTED' } });
     const administrators = await tx.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
@@ -218,49 +232,50 @@ router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
 });
 
 router.get('/attempts/:attemptId/file/:pageId', authenticate, async (req, res) => {
-  const page = await prisma.boardAnswerSheetPage.findFirst({ where: { id: req.params.pageId, answerSheet: { attempt: { id: req.params.attemptId, ...(isStaff(req) ? {} : { userId: userId(req) }) } } } });
+  const page = await prisma.boardAnswerSheetPage.findFirst({ where: { id: req.params.pageId, answerSheet: { attempt: { id: req.params.attemptId, paper: { board: boardFor(req) }, ...(isStaff(req) ? {} : { userId: userId(req) }) } } } });
   if (!page) return res.status(404).json({ error: 'File not found.' });
   try { res.json({ url: presignObject('GET', page.storageKey, undefined, 300), contentType: page.contentType }); } catch (error: any) { res.status(503).json({ error: error.message }); }
 });
 
 router.get('/attempts/:attemptId/result', authenticate, async (req, res) => {
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, ...(isStaff(req) ? {} : { userId: userId(req) }) }, include: { paper: { include: { subject: true } }, result: true, evaluation: { include: { questionMarks: { include: { question: true } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } } } });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) }, ...(isStaff(req) ? {} : { userId: userId(req) }) }, include: { paper: { include: { subject: true } }, result: true, evaluation: { include: { questionMarks: { include: { question: true } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } } } });
   if (!attempt?.result || !attempt.evaluation || attempt.evaluation.status !== 'PUBLISHED') return res.status(404).json({ error: 'Published result not found.' });
   res.json({ attempt, result: attempt.result, evaluation: attempt.evaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
 });
 
 // ------------------------- ADMINISTRATION ----------------------------------
 router.get('/admin/overview', authenticate, requireRole(staffRoles), async (_req, res) => {
+  const board = boardFor(_req);
   const [registeredStudents, totalExaminations, totalSubmissions, pendingEvaluation, evaluatedCopies, publishedResults, bySubject] = await Promise.all([
-    prisma.user.count({ where: { role: 'STUDENT', boardExamAttempts: { some: {} } } }), prisma.boardExamPaper.count(), prisma.boardExamAttempt.count({ where: { submittedAt: { not: null } } }),
-    prisma.boardExamAttempt.count({ where: { status: { in: ['SUBMITTED', 'UNDER_EVALUATION', 'RESUBMISSION_REQUIRED'] } } }), prisma.boardEvaluation.count({ where: { status: { in: ['COMPLETED', 'PUBLISHED'] } } }), prisma.boardResult.count(),
-    prisma.boardSubject.findMany({ include: { papers: { include: { attempts: { include: { result: true } } } } }, orderBy: { displayOrder: 'asc' } }),
+    prisma.user.count({ where: { role: 'STUDENT', boardAssignment: board } }), prisma.boardExamPaper.count({ where: { board } }), prisma.boardExamAttempt.count({ where: { submittedAt: { not: null }, paper: { board } } }),
+    prisma.boardExamAttempt.count({ where: { status: { in: ['SUBMITTED', 'UNDER_EVALUATION', 'RESUBMISSION_REQUIRED'] }, paper: { board } } }), prisma.boardEvaluation.count({ where: { attempt: { paper: { board } }, status: { in: ['COMPLETED', 'PUBLISHED'] } } }), prisma.boardResult.count({ where: { attempt: { paper: { board } } } }),
+    prisma.boardSubject.findMany({ where: { board }, include: { papers: { include: { attempts: { include: { result: true } } } } }, orderBy: { displayOrder: 'asc' } }),
   ]);
   res.json({ stats: { registeredStudents, totalExaminations, totalSubmissions, pendingEvaluation, evaluatedCopies, publishedResults }, subjectPerformance: bySubject.map((subject) => { const results = subject.papers.flatMap((paper) => paper.attempts.map((a) => a.result).filter(Boolean) as any[]); return { subject: subject.name, submissions: subject.papers.flatMap((p) => p.attempts).length, averagePercentage: results.length ? Number((results.reduce((sum, r) => sum + r.percentage, 0) / results.length).toFixed(2)) : null }; }) });
 });
 
-router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (_req, res) => res.json({ subjects: await prisma.boardSubject.findMany({ orderBy: { displayOrder: 'asc' } }) }));
+router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (req, res) => res.json({ subjects: await prisma.boardSubject.findMany({ where: { board: boardFor(req) }, orderBy: { displayOrder: 'asc' } }) }));
 router.post('/admin/subjects', authenticate, requireRole(['ADMIN']), async (req, res) => {
   const code = cleanText(req.body.code, 32).toUpperCase(); const name = cleanText(req.body.name, 100); if (!code || !name) return res.status(400).json({ error: 'Subject code and name are required.' });
-  const subject = await prisma.boardSubject.create({ data: { code, name, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject });
+  const subject = await prisma.boardSubject.create({ data: { board: boardFor(req), code, name, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject });
 });
-router.patch('/admin/subjects/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { const subject = await prisma.boardSubject.update({ where: { id: req.params.id }, data: { ...(req.body.name !== undefined ? { name: cleanText(req.body.name, 100) } : {}), ...(req.body.nameHindi !== undefined ? { nameHindi: cleanText(req.body.nameHindi, 100) || null } : {}), ...(req.body.isEnabled !== undefined ? { isEnabled: Boolean(req.body.isEnabled) } : {}), ...(req.body.isOptional !== undefined ? { isOptional: Boolean(req.body.isOptional) } : {}), ...(req.body.combinationGroup !== undefined ? { combinationGroup: cleanText(req.body.combinationGroup, 100) || null } : {}), ...(req.body.displayOrder !== undefined ? { displayOrder: Number(req.body.displayOrder) } : {}) } }); res.json({ subject }); });
+router.patch('/admin/subjects/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { const existing = await prisma.boardSubject.findFirst({ where: { id: req.params.id, board: boardFor(req) } }); if (!existing) return res.status(404).json({ error: 'Board subject not found.' }); const subject = await prisma.boardSubject.update({ where: { id: existing.id }, data: { ...(req.body.name !== undefined ? { name: cleanText(req.body.name, 100) } : {}), ...(req.body.nameHindi !== undefined ? { nameHindi: cleanText(req.body.nameHindi, 100) || null } : {}), ...(req.body.isEnabled !== undefined ? { isEnabled: Boolean(req.body.isEnabled) } : {}), ...(req.body.isOptional !== undefined ? { isOptional: Boolean(req.body.isOptional) } : {}), ...(req.body.combinationGroup !== undefined ? { combinationGroup: cleanText(req.body.combinationGroup, 100) || null } : {}), ...(req.body.displayOrder !== undefined ? { displayOrder: Number(req.body.displayOrder) } : {}) } }); res.json({ subject }); });
 
-router.get('/admin/papers', authenticate, requireRole(staffRoles), async (_req, res) => res.json({ papers: (await prisma.boardExamPaper.findMany({ include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }));
+router.get('/admin/papers', authenticate, requireRole(staffRoles), async (req, res) => res.json({ papers: (await prisma.boardExamPaper.findMany({ where: { board: boardFor(req) }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }));
 function validatePaper(payload: any) {
   const maximumMarks = Number(payload.maximumMarks); const durationMinutes = Number(payload.durationMinutes); const accessType = cleanText(payload.accessType).toLowerCase(); const status = cleanText(payload.status).toUpperCase();
   if (!payload.subjectId || !cleanText(payload.title, 180) || !cleanText(payload.paperCode, 64) || !Number.isFinite(maximumMarks) || maximumMarks <= 0 || !Number.isInteger(durationMinutes) || durationMinutes <= 0) throw new Error('Subject, title, paper code, maximum marks and duration are required.');
   if (!['free', 'premium'].includes(accessType)) throw new Error('Access type must be free or premium.'); if (!['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) throw new Error('Invalid paper status.');
   return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes: Math.max(0, Number(payload.readingTimeMinutes || 15)), examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), questionPaperKey: cleanText(payload.questionPaperKey, 500) || null, markingSchemeKey: cleanText(payload.markingSchemeKey, 500) || null, allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt: payload.scheduledStartAt ? new Date(payload.scheduledStartAt) : null, submissionDeadlineAt: payload.submissionDeadlineAt ? new Date(payload.submissionDeadlineAt) : null, uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes || 30)), accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
 }
-router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const paper = await prisma.boardExamPaper.create({ data: { ...validatePaper(req.body), createdBy: userId(req) } }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
-router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const data = validatePaper(req.body); const questions = Array.isArray(req.body.questions) ? req.body.questions : null; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: req.params.id }, data }); if (questions) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null })) }); } return updated; }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
+router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const data = validatePaper(req.body); const board = boardFor(req); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); const paper = await prisma.boardExamPaper.create({ data: { ...data, board, createdBy: userId(req) } }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
+router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const data = validatePaper(req.body); const board = boardFor(req); const existing = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !subject) return res.status(404).json({ error: 'Board paper or subject not found.' }); const questions = Array.isArray(req.body.questions) ? req.body.questions : null; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (questions) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null })) }); } return updated; }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
 
-router.get('/admin/submissions', authenticate, requireRole(staffRoles), async (req, res) => { const status = cleanText(req.query.status).toUpperCase(); const submissions = await prisma.boardExamAttempt.findMany({ where: { submittedAt: { not: null }, ...(status ? { status } : {}) }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true } }, answerSheet: true, evaluation: true }, orderBy: { submittedAt: 'asc' } }); res.json({ submissions }); });
-router.get('/admin/submissions/:attemptId', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findUnique({ where: { id: req.params.attemptId }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } }, evaluation: { include: { questionMarks: true } } } }); if (!attempt) return res.status(404).json({ error: 'Submission not found.' }); if (!attempt.submittedAt && !isStaff(req)) return res.status(403).json({ error: 'Not submitted.' }); if (attempt.status === 'SUBMITTED') await prisma.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); res.json({ attempt }); });
-router.post('/admin/submissions/:attemptId/evaluation', authenticate, requireRole(staffRoles), async (req, res) => { try { const attempt = await prisma.boardExamAttempt.findUnique({ where: { id: req.params.attemptId }, include: { paper: { include: { questions: true } } } }); if (!attempt?.submittedAt) return res.status(400).json({ error: 'Only submitted copies can be evaluated.' }); const marks = Array.isArray(req.body.marks) ? req.body.marks : []; const questionById = new Map(attempt.paper.questions.map((q) => [q.id, q])); let total = 0; const normalized = marks.map((mark: any) => { const question = questionById.get(mark.questionId); const amount = Number(mark.obtainedMarks); if (!question || !Number.isFinite(amount) || amount < 0 || amount > question.maximumMarks || (!attempt.paper.allowFractionalMarks && !Number.isInteger(amount))) throw new Error(`Invalid marks for question ${question?.questionNumber || ''}.`); total += amount; return { questionId: question.id, obtainedMarks: amount, status: ['CORRECT', 'INCORRECT', 'PARTIAL', 'UNATTEMPTED'].includes(cleanText(mark.status).toUpperCase()) ? cleanText(mark.status).toUpperCase() : 'UNATTEMPTED', remarks: cleanText(mark.remarks, 1000) || null }; }); if (total > attempt.paper.maximumMarks + 0.001) throw new Error('Total cannot exceed paper maximum marks.'); const evaluation = await prisma.$transaction(async (tx) => { const ev = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null }, update: { evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null } }); await tx.boardQuestionMark.deleteMany({ where: { evaluationId: ev.id } }); if (normalized.length) await tx.boardQuestionMark.createMany({ data: normalized.map((m: any) => ({ evaluationId: ev.id, ...m })) }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); return ev; }); res.json({ evaluation, totalMarks: total }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save evaluation.' }); } });
-router.post('/admin/submissions/:attemptId/annotations', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findUnique({ where: { id: req.params.attemptId }, include: { answerSheet: { include: { pages: true } } } }); if (!attempt?.answerSheet) return res.status(404).json({ error: 'Answer sheet not found.' }); const pageId = cleanText(req.body.pageId, 100) || null; if (pageId && !attempt.answerSheet.pages.some((p) => p.id === pageId)) return res.status(400).json({ error: 'Page does not belong to this sheet.' }); const annotation = await prisma.boardAnnotation.create({ data: { answerSheetId: attempt.answerSheet.id, pageId, evaluatorId: userId(req), annotationJson: JSON.stringify(req.body.operations || []) } }); res.status(201).json({ annotation }); });
-router.post('/admin/submissions/:attemptId/publish', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findUnique({ where: { id: req.params.attemptId }, include: { paper: true, evaluation: { include: { questionMarks: true } } } }); if (!attempt?.evaluation || !attempt.submittedAt) return res.status(400).json({ error: 'Save an evaluation before publishing.' }); const total = attempt.evaluation.questionMarks.reduce((sum, mark) => sum + mark.obtainedMarks, 0); const percentage = Number(((total / attempt.paper.maximumMarks) * 100).toFixed(2)); const passed = percentage >= attempt.paper.passPercentage; const grade = percentage >= 90 ? 'A1' : percentage >= 80 ? 'A2' : percentage >= 70 ? 'B1' : percentage >= 60 ? 'B2' : percentage >= 50 ? 'C1' : percentage >= 40 ? 'C2' : percentage >= attempt.paper.passPercentage ? 'D' : 'E'; const result = await prisma.$transaction(async (tx) => { const updated = await tx.boardEvaluation.update({ where: { id: attempt.evaluation!.id }, data: { status: 'PUBLISHED', totalMarks: total, publishedAt: new Date() } }); const created = await tx.boardResult.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed }, update: { obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed, publishedAt: new Date() } }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'RESULT_PUBLISHED' } }); await tx.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Written exam result published', message: `${attempt.paper.title}: ${total}/${attempt.paper.maximumMarks}`, type: 'BOARD_RESULT' } }); return { updated, created }; }); res.json({ result: result.created }); });
-router.post('/admin/submissions/:attemptId/resubmission', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.update({ where: { id: req.params.attemptId }, data: { status: 'RESUBMISSION_REQUIRED', resubmissionAllowed: true, submittedAt: null } }); await prisma.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Resubmission required', message: cleanText(req.body.message, 1000) || 'Please upload a clearer answer sheet before the revised deadline.', type: 'BOARD_RESUBMISSION' } }); res.json({ attempt }); });
+router.get('/admin/submissions', authenticate, requireRole(staffRoles), async (req, res) => { const status = cleanText(req.query.status).toUpperCase(); const submissions = await prisma.boardExamAttempt.findMany({ where: { submittedAt: { not: null }, paper: { board: boardFor(req) }, ...(status ? { status } : {}) }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true } }, answerSheet: true, evaluation: true }, orderBy: { submittedAt: 'asc' } }); res.json({ submissions }); });
+router.get('/admin/submissions/:attemptId', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } }, evaluation: { include: { questionMarks: true } } } }); if (!attempt) return res.status(404).json({ error: 'Submission not found.' }); if (attempt.status === 'SUBMITTED') await prisma.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); res.json({ attempt }); });
+router.post('/admin/submissions/:attemptId/evaluation', authenticate, requireRole(staffRoles), async (req, res) => { try { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { paper: { include: { questions: true } } } }); if (!attempt?.submittedAt) return res.status(400).json({ error: 'Only submitted copies can be evaluated.' }); const marks = Array.isArray(req.body.marks) ? req.body.marks : []; const questionById = new Map(attempt.paper.questions.map((q) => [q.id, q])); let total = 0; const normalized = marks.map((mark: any) => { const question = questionById.get(mark.questionId); const amount = Number(mark.obtainedMarks); if (!question || !Number.isFinite(amount) || amount < 0 || amount > question.maximumMarks || (!attempt.paper.allowFractionalMarks && !Number.isInteger(amount))) throw new Error(`Invalid marks for question ${question?.questionNumber || ''}.`); total += amount; return { questionId: question.id, obtainedMarks: amount, status: ['CORRECT', 'INCORRECT', 'PARTIAL', 'UNATTEMPTED'].includes(cleanText(mark.status).toUpperCase()) ? cleanText(mark.status).toUpperCase() : 'UNATTEMPTED', remarks: cleanText(mark.remarks, 1000) || null }; }); if (total > attempt.paper.maximumMarks + 0.001) throw new Error('Total cannot exceed paper maximum marks.'); const evaluation = await prisma.$transaction(async (tx) => { const ev = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null }, update: { evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null } }); await tx.boardQuestionMark.deleteMany({ where: { evaluationId: ev.id } }); if (normalized.length) await tx.boardQuestionMark.createMany({ data: normalized.map((m: any) => ({ evaluationId: ev.id, ...m })) }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); return ev; }); res.json({ evaluation, totalMarks: total }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save evaluation.' }); } });
+router.post('/admin/submissions/:attemptId/annotations', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } } } }); if (!attempt?.answerSheet) return res.status(404).json({ error: 'Answer sheet not found.' }); const pageId = cleanText(req.body.pageId, 100) || null; if (pageId && !attempt.answerSheet.pages.some((p) => p.id === pageId)) return res.status(400).json({ error: 'Page does not belong to this sheet.' }); const annotation = await prisma.boardAnnotation.create({ data: { answerSheetId: attempt.answerSheet.id, pageId, evaluatorId: userId(req), annotationJson: JSON.stringify(req.body.operations || []) } }); res.status(201).json({ annotation }); });
+router.post('/admin/submissions/:attemptId/publish', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { paper: true, evaluation: { include: { questionMarks: true } } } }); if (!attempt?.evaluation || !attempt.submittedAt) return res.status(400).json({ error: 'Save an evaluation before publishing.' }); const total = attempt.evaluation.questionMarks.reduce((sum, mark) => sum + mark.obtainedMarks, 0); const percentage = Number(((total / attempt.paper.maximumMarks) * 100).toFixed(2)); const passed = percentage >= attempt.paper.passPercentage; const grade = percentage >= 90 ? 'A1' : percentage >= 80 ? 'A2' : percentage >= 70 ? 'B1' : percentage >= 60 ? 'B2' : percentage >= 50 ? 'C1' : percentage >= 40 ? 'C2' : percentage >= attempt.paper.passPercentage ? 'D' : 'E'; const result = await prisma.$transaction(async (tx) => { const updated = await tx.boardEvaluation.update({ where: { id: attempt.evaluation!.id }, data: { status: 'PUBLISHED', totalMarks: total, publishedAt: new Date() } }); const created = await tx.boardResult.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed }, update: { obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed, publishedAt: new Date() } }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'RESULT_PUBLISHED' } }); await tx.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Written exam result published', message: `${attempt.paper.title}: ${total}/${attempt.paper.maximumMarks}`, type: 'BOARD_RESULT' } }); return { updated, created }; }); res.json({ result: result.created }); });
+router.post('/admin/submissions/:attemptId/resubmission', authenticate, requireRole(staffRoles), async (req, res) => { const existing = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } } }); if (!existing) return res.status(404).json({ error: 'Submission not found.' }); const attempt = await prisma.boardExamAttempt.update({ where: { id: existing.id }, data: { status: 'RESUBMISSION_REQUIRED', resubmissionAllowed: true, submittedAt: null } }); await prisma.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Resubmission required', message: cleanText(req.body.message, 1000) || 'Please upload a clearer answer sheet before the revised deadline.', type: 'BOARD_RESUBMISSION' } }); res.json({ attempt }); });
 
 export default router;

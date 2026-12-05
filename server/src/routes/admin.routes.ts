@@ -3,7 +3,7 @@ import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { getMockAccessType, MockAccessType } from '../test-access';
 import { SSC_CGL_SLUG, validateSscCglPaper } from '../ssc-cgl/validation';
-import { ensureUpBoardPortalRegistry, UP_BOARD_PORTAL_SLUG } from '../board-portal';
+import { ensureBoardPortalRegistry, UP_BOARD_PORTAL_SLUG, CBSE_BOARD_PORTAL_SLUG } from '../board-portal';
 
 const router = Router();
 
@@ -714,7 +714,7 @@ router.get('/exams', authenticate, requireRole(['ADMIN']), async (_req: Request,
 
     // The board module deliberately has no CBT pattern/test records. Its one
     // registry row is used only by the shared portal list and config editor.
-    await ensureUpBoardPortalRegistry();
+    await ensureBoardPortalRegistry();
     categories = await prisma.examCategory.findMany({ orderBy: { displayOrder: 'asc' } });
 
     const exams = await prisma.exam.findMany({
@@ -864,8 +864,8 @@ router.put('/exams/:id', authenticate, requireRole(['ADMIN']), async (req: Reque
 
     const existing = await prisma.exam.findUnique({ where: { id }, select: { slug: true } });
     if (!existing) return void res.status(404).json({ error: 'Examination portal not found.' });
-    if (existing.slug === UP_BOARD_PORTAL_SLUG && accessMode !== undefined && String(accessMode).toUpperCase() !== 'FREE') {
-      return void res.status(400).json({ error: 'UP Board written-paper subscriptions are not configured in the shared CBT plan manager. Keep portal access FREE and configure individual paper access only through the written-exam workflow.' });
+    if ([UP_BOARD_PORTAL_SLUG, CBSE_BOARD_PORTAL_SLUG].includes(existing.slug) && accessMode !== undefined && String(accessMode).toUpperCase() !== 'FREE') {
+      return void res.status(400).json({ error: 'Board written-paper subscriptions are not configured in the shared CBT plan manager. Keep portal access FREE and configure individual paper access only through the written-exam workflow.' });
     }
 
     const updated = await prisma.exam.update({
@@ -902,8 +902,8 @@ router.patch('/exams/:id/publish', authenticate, requireRole(['ADMIN']), async (
 
     const existing = await prisma.exam.findUnique({ where: { id }, select: { slug: true } });
     if (!existing) return void res.status(404).json({ error: 'Examination portal not found.' });
-    if (existing.slug === UP_BOARD_PORTAL_SLUG && accessMode !== undefined && String(accessMode).toUpperCase() !== 'FREE') {
-      return void res.status(400).json({ error: 'UP Board written-paper subscriptions are not configured in the shared CBT plan manager.' });
+    if ([UP_BOARD_PORTAL_SLUG, CBSE_BOARD_PORTAL_SLUG].includes(existing.slug) && accessMode !== undefined && String(accessMode).toUpperCase() !== 'FREE') {
+      return void res.status(400).json({ error: 'Board written-paper subscriptions are not configured in the shared CBT plan manager.' });
     }
 
     const exam = await prisma.exam.update({
