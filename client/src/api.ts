@@ -1105,6 +1105,8 @@ export const api = {
   getBoardAdminPapers: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/papers`),
   createBoardPaper: (portal: string, data: any) => request<any>(`/${portal}/admin/papers`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardPaper: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  boardPaperDocumentIntent: (portal: string, id: string, document: 'questionPaper' | 'markingScheme', file: File) => request<any>(`/${portal}/admin/papers/${id}/document-upload-intent`, { method: 'POST', body: JSON.stringify({ document, contentType: file.type, byteSize: file.size }) }),
+  completeBoardPaperDocument: (portal: string, id: string, document: 'questionPaper' | 'markingScheme', storageKey: string, byteSize: number) => request<any>(`/${portal}/admin/papers/${id}/documents`, { method: 'POST', body: JSON.stringify({ document, storageKey, byteSize }) }),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),
   saveBoardEvaluation: (portal: string, attemptId: string, data: any) => request<any>(`/${portal}/admin/submissions/${attemptId}/evaluation`, { method: 'POST', body: JSON.stringify(data) }),
