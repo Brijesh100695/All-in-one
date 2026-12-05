@@ -480,9 +480,9 @@ function assertPublishable(data: any, questionPaperKey?: string | null, answerKe
   // requirement. This is deliberately scoped by the UP paper-code namespace.
   if (!answerKeyKey && !String(data.paperCode || '').toUpperCase().startsWith('UP-')) throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
   const configuredMarks = questions.reduce((sum, question) => sum + Number(question.maximumMarks || 0), 0);
-  if (questions.length !== 50 || Math.abs(configuredMarks - data.maximumMarks) > 0.001 || questions.some((q) => !['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()))) throw new Error('A 50-question MCQ examination requires reviewed A–D answers and question marks matching the maximum marks before publishing.');
+  if (!questions.length || Math.abs(configuredMarks - data.maximumMarks) > 0.001 || questions.some((q) => !['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()))) throw new Error('MCQ publication requires at least one reviewed question with valid A–D answers and question marks matching the maximum marks.');
   const numbers = questions.map((question) => Number(question.questionNumber));
-  if (numbers.some((number, index) => number !== index + 1) || new Set(numbers).size !== numbers.length) throw new Error('MCQ questions must be numbered uniquely and sequentially from 1 to 50.');
+  if (numbers.some((number, index) => number !== index + 1) || new Set(numbers).size !== numbers.length) throw new Error(`MCQ questions must be numbered uniquely and sequentially from 1 to ${questions.length}.`);
   if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode) && questions.some((q) => !cleanText(q.title, 500) || !cleanText(q.optionA, 1000) || !cleanText(q.optionB, 1000) || !cleanText(q.optionC, 1000) || !cleanText(q.optionD, 1000))) throw new Error('Structured MCQ publication requires question text and all four options for every question.');
   if (data.examinationMode === 'WRITTEN_MCQ') requireStorageConfig();
 }
