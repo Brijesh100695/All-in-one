@@ -45,11 +45,11 @@ function storageConfig() {
   const bucket = cleanText(process.env.BOARD_STORAGE_BUCKET);
   const accessKey = cleanText(process.env.BOARD_STORAGE_ACCESS_KEY_ID);
   const secret = cleanText(process.env.BOARD_STORAGE_SECRET_ACCESS_KEY);
-  const region = cleanText(process.env.BOARD_STORAGE_REGION);
-  if (!endpoint || !bucket || !accessKey || !secret || !region) return null;
+  const region = cleanText(process.env.BOARD_STORAGE_REGION || 'auto');
+  if (!endpoint || !bucket || !accessKey || !secret) return null;
   return { endpoint, bucket, accessKey, secret, region };
 }
-const storageEnvironmentKeys = ['BOARD_STORAGE_ENDPOINT', 'BOARD_STORAGE_BUCKET', 'BOARD_STORAGE_ACCESS_KEY_ID', 'BOARD_STORAGE_SECRET_ACCESS_KEY', 'BOARD_STORAGE_REGION'];
+const storageEnvironmentKeys = ['BOARD_STORAGE_ENDPOINT', 'BOARD_STORAGE_BUCKET', 'BOARD_STORAGE_ACCESS_KEY_ID', 'BOARD_STORAGE_SECRET_ACCESS_KEY'];
 function requireStorageConfig() {
   const config = storageConfig();
   if (config) return config;
