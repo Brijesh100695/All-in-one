@@ -94,6 +94,9 @@ export function removeStoredToken(): void {
   localStorage.removeItem('examverse_token');
 }
 
+const waitBeforeRetry = (milliseconds: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
 async function request<T>(endpoint: string, options: RequestInit = {}, retryCount = 0): Promise<T> {
   const token = getStoredToken();
   const isAuthEndpoint =
@@ -119,10 +122,36 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
     headers['X-Portal-Slug'] = activePortal;
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  const method = String(options.method || 'GET').toUpperCase();
+  // Login is safe to retry because it does not create a new record. Keep
+  // retries limited to reads and authentication so a transient Render wake-up
+  // cannot duplicate a mutating request such as registration or an upload.
+  const retryableRequest = method === 'GET' || endpoint.startsWith('/auth/login') || endpoint.startsWith('/auth/admin-login');
+  let response: Response;
+
+  try {
+    response = await fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    if (retryableRequest && retryCount < 2) {
+      await waitBeforeRetry(1000 * (retryCount + 1));
+      return request<T>(endpoint, options, retryCount + 1);
+    }
+
+    const onRender = API_BASE.includes('onrender.com');
+    throw new Error(
+      onRender
+        ? 'Unable to reach the server. The Render backend may be waking up; wait a few seconds and try again.'
+        : 'Unable to reach the server. Check your connection and try again.'
+    );
+  }
+
+  if (retryableRequest && [502, 503, 504].includes(response.status) && retryCount < 2) {
+    await waitBeforeRetry(1000 * (retryCount + 1));
+    return request<T>(endpoint, options, retryCount + 1);
+  }
 
   // If 401 Unauthorized occurs, clear stored token
   if (response.status === 401 && !isAuthEndpoint) {
@@ -130,10 +159,25 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
     localStorage.removeItem('examverse_user');
   }
 
-  const data = await response.json();
+  const responseText = await response.text();
+  let data: any = {};
+  if (responseText) {
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      const onRender = API_BASE.includes('onrender.com');
+      if (!response.ok && onRender && response.status >= 500) {
+        throw new Error('The Render backend returned an invalid response while waking up. Wait a few seconds and try again.');
+      }
+      throw new Error('The server returned an invalid response. Please try again.');
+    }
+  }
 
   if (!response.ok) {
-    throw new Error(data.message || data.error || 'Network request failed');
+    if (response.status >= 500 && API_BASE.includes('onrender.com')) {
+      throw new Error('The Render backend is temporarily unavailable. Wait a few seconds for it to wake up, then try again.');
+    }
+    throw new Error(data.message || data.error || `Request failed (${response.status}). Please try again.`);
   }
 
   return data as T;
