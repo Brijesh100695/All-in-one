@@ -29,13 +29,15 @@ const blank = (subjectId = '', registrationRequired = true) => ({
   allowPaperDownload: false, allowFractionalMarks: false, passPercentage: 33, negativeMarkingEnabled: false, negativeMarks: 0, questions: [] as any[],
 });
 
-export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, papers, submissions, onReload, onOpenSubmission }: {
+export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, papers, submissions, onReload, onOpenSubmission, loadError = '', onRetry }: {
   portal?: 'up-board-class-10' | 'cbse-class-10';
   subjects: any[];
   papers: any[];
   submissions: any[];
   onReload: () => Promise<void>;
   onOpenSubmission: (id: string) => void;
+  loadError?: string;
+  onRetry?: () => Promise<void>;
 }) {
   const science = portal === 'up-board-class-10' ? subjects.find((subject) => subject.code === '931') : undefined;
   const isBoardEditor = true;
@@ -395,6 +397,8 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
 
   const importButton = <div className="flex flex-wrap justify-end gap-2">{paper?.questionPaperAvailable && portal === 'up-board-class-10' && <button type="button" onClick={() => importQuestionsFromPdf()} disabled={busy} className="rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract questions from uploaded PDF</button>}{paper?.answerKeyAvailable && portal === 'up-board-class-10' && <button type="button" onClick={() => importAnswersFromPdf()} disabled={busy} className="rounded bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract answers from uploaded PDF</button>}</div>;
   return <div className="space-y-5">
+    {loadError && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span>{onRetry && <button type="button" onClick={() => void onRetry()} className="ml-3 rounded border border-red-300 bg-white px-3 py-1 font-bold">Retry subjects and papers</button>}</div>}
+    {!subjects.length && !loadError && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">Subjects are still loading. Retry before creating a paper.</div>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">{boardLabel}</p><h2 className="text-2xl font-bold text-slate-900">Examination Management</h2></div>
       <button onClick={portal === 'up-board-class-10' ? createScienceMcq : create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">{portal === 'up-board-class-10' ? '+ New Science MCQ' : '+ New paper draft'}</button>
