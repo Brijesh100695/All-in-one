@@ -135,7 +135,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     }
     setPaper(null);
     localStorage.removeItem(`board-admin-selected-paper:${portal}`);
-    setForm({ ...blank(science.id), title: 'Carbon and Its Compounds — MCQ Test', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'WRITTEN_MCQ', chapter: 'Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
+    setForm({ ...blank(science.id), title: 'Carbon and Its Compounds — MCQ Test', paperCode: 'UP-SCI-CH04-MCQ-01', paperType: 'SCHEDULED', examinationMode: 'WRITTEN_MCQ', registrationRequired: false, chapter: 'Carbon and Its Compounds', maximumMarks: 50, durationMinutes: 60, readingTimeMinutes: 0, finalUploadWindowSeconds: 120, questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })) });
     setRetryFiles({}); setQueuedFiles({}); setNotice('Science MCQ template created. Review all 50 answers against the private key before publication.'); setError('');
   };
   useEffect(() => {

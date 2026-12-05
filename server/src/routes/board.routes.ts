@@ -374,29 +374,32 @@ router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
   const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } }, paper: { include: { questions: { orderBy: { displayOrder: 'asc' } } } } } });
   if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
   if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Already finally submitted.' });
-  if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'Submission deadline has passed.' });
   const isOnlineMcq = attempt.paper.examinationMode === 'ONLINE_MCQ';
+  if (new Date() > attempt.uploadDeadlineAt && !isOnlineMcq) return res.status(409).json({ error: 'Submission deadline has passed.' });
   if (!isOnlineMcq && !attempt.answerSheet?.pages.length) return res.status(400).json({ error: 'Upload at least one answer-sheet page before final submission.' });
   const updated = await prisma.$transaction(async (tx) => {
     const submittedAt = new Date();
-    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt, status: 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt(req) } });
+    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt, status: isOnlineMcq ? 'RESULT_PUBLISHED' : 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt(req) } });
     if (isOnlineMcq) {
       const answers = attempt.answersJson ? JSON.parse(attempt.answersJson) as Record<string, string> : {};
       const administrator = await tx.user.findFirst({ where: { role: 'ADMIN' }, select: { id: true } });
-      if (administrator) {
-        let totalMarks = 0;
-        const marks = attempt.paper.questions.map((question) => {
-          const studentAnswer = ['A', 'B', 'C', 'D'].includes(answers[question.id]) ? answers[question.id] : 'UNATTEMPTED';
-          const attempted = studentAnswer !== 'UNATTEMPTED';
-          const correct = attempted && studentAnswer === question.correctOption;
-          const amount = !attempted ? 0 : correct ? question.maximumMarks : attempt.paper.negativeMarkingEnabled ? -attempt.paper.negativeMarks : 0;
-          totalMarks += amount;
-          return { questionId: question.id, obtainedMarks: amount, status: !attempted ? 'UNATTEMPTED' : correct ? 'CORRECT' : 'INCORRECT', studentAnswer, remarks: null };
-        });
-        const evaluation = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: administrator.id, status: 'DRAFT', totalMarks }, update: { evaluatorId: administrator.id, status: 'DRAFT', totalMarks } });
-        await tx.boardQuestionMark.deleteMany({ where: { evaluationId: evaluation.id } });
-        await tx.boardQuestionMark.createMany({ data: marks.map((mark) => ({ evaluationId: evaluation.id, ...mark })) });
-      }
+      if (!administrator) throw new Error('Online MCQ results cannot be finalized because no administrator account is available.');
+      let totalMarks = 0;
+      const marks = attempt.paper.questions.map((question) => {
+        const studentAnswer = ['A', 'B', 'C', 'D'].includes(answers[question.id]) ? answers[question.id] : 'UNATTEMPTED';
+        const attempted = studentAnswer !== 'UNATTEMPTED';
+        const correct = attempted && studentAnswer === question.correctOption;
+        const amount = !attempted ? 0 : correct ? question.maximumMarks : attempt.paper.negativeMarkingEnabled ? -attempt.paper.negativeMarks : 0;
+        totalMarks += amount;
+        return { questionId: question.id, obtainedMarks: amount, status: !attempted ? 'UNATTEMPTED' : correct ? 'CORRECT' : 'INCORRECT', studentAnswer, remarks: null };
+      });
+      const percentage = Number(((totalMarks / attempt.paper.maximumMarks) * 100).toFixed(2));
+      const passed = percentage >= attempt.paper.passPercentage;
+      const grade = percentage >= 90 ? 'A1' : percentage >= 80 ? 'A2' : percentage >= 70 ? 'B1' : percentage >= 60 ? 'B2' : percentage >= 50 ? 'C1' : percentage >= 40 ? 'C2' : percentage >= attempt.paper.passPercentage ? 'D' : 'E';
+      const evaluation = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: administrator.id, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt }, update: { evaluatorId: administrator.id, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt } });
+      await tx.boardQuestionMark.deleteMany({ where: { evaluationId: evaluation.id } });
+      await tx.boardQuestionMark.createMany({ data: marks.map((mark) => ({ evaluationId: evaluation.id, ...mark })) });
+      await tx.boardResult.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, obtainedMarks: totalMarks, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed }, update: { obtainedMarks: totalMarks, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed, publishedAt: submittedAt } });
     } else if (attempt.answerSheet) {
       await tx.boardAnswerSheet.update({ where: { id: attempt.answerSheet.id }, data: { finalisedAt: submittedAt } });
     }
@@ -462,7 +465,9 @@ function validatePaper(payload: any, board?: string) {
   if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled UP Board MCQ examination.');
   if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && submissionDeadlineAt && !scheduledStartAt) throw new Error('Examination start time is required when a UP Board MCQ deadline is set.');
   if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('For UP Board live MCQ papers, submission deadline must equal start time plus the configured duration.');
-  return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired: payload.registrationRequired !== false, uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes ?? 30)), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
+  const directEntryDefault = board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode);
+  const registrationRequired = payload.registrationRequired === undefined ? !directEntryDefault : Boolean(payload.registrationRequired);
+  return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes ?? 30)), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
 }
 function assertPublishable(data: any, questionPaperKey?: string | null, answerKeyKey?: string | null, questions: any[] = []) {
   if (data.status !== 'PUBLISHED') return;
