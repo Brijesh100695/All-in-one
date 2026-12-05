@@ -1090,6 +1090,7 @@ export const api = {
   getBoardPublic: (portal = 'up-board-class-10') => request<any>(`/${portal}/public`),
   getBoardPapers: (portal = 'up-board-class-10', params?: { type?: string; subjectId?: string }) => request<any>(`/${portal}/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
   getBoardAttempts: (portal = 'up-board-class-10') => request<any>(`/${portal}/attempts`),
+  registerBoardPaper: (portal: string, paperId: string) => request<any>(`/${portal}/papers/${paperId}/register`, { method: 'POST' }),
   startBoardPaper: (portal: string, paperId: string) => request<any>(`/${portal}/papers/${paperId}/start`, { method: 'POST' }),
   boardUploadIntent: (portal: string, attemptId: string, file: File) => request<any>(`/${portal}/attempts/${attemptId}/upload-intent`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size }) }),
   completeBoardPage: (portal: string, attemptId: string, file: File, storageKey: string) => request<any>(`/${portal}/attempts/${attemptId}/pages`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size, storageKey }) }),

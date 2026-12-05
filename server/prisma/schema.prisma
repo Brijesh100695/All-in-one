@@ -59,6 +59,7 @@ model User {
   liveRegistrations LiveTestRegistration[]
   liveAttempts      LiveTestAttempt[]
   boardExamAttempts BoardExamAttempt[]
+  boardExamRegistrations BoardExamRegistration[]
   boardEvaluations  BoardEvaluation[] @relation("BoardEvaluator")
   boardAnnotations  BoardAnnotation[] @relation("BoardAnnotator")
   boardAssignmentAudits BoardAssignmentAudit[] @relation("BoardAssignmentSubject")
@@ -516,6 +517,7 @@ model BoardExamPaper {
   subject              BoardSubject       @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   questions            BoardExamQuestion[]
   attempts             BoardExamAttempt[]
+  registrations        BoardExamRegistration[]
 
   @@unique([board, paperCode])
   @@index([board, subjectId, status, paperType])
@@ -580,6 +582,23 @@ model BoardExamAttempt {
   answerSheet          BoardAnswerSheet?
   evaluation           BoardEvaluation?
   result               BoardResult?
+
+  @@unique([paperId, userId])
+  @@index([userId, status])
+  @@index([paperId, status])
+}
+
+// Registration is deliberately separate from an attempt. Registering for a
+// scheduled paper must not start its timer or create an answer sheet.
+model BoardExamRegistration {
+  id           String         @id @default(cuid())
+  paperId      String
+  userId       String
+  status       String         @default("CONFIRMED") // CONFIRMED, CANCELLED
+  registeredAt DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  paper        BoardExamPaper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([paperId, userId])
   @@index([userId, status])
