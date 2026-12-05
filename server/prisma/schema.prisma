@@ -547,6 +547,11 @@ model BoardExamQuestion {
   parentQuestionId     String?
   questionNumber       String
   title                String?
+  optionA              String?
+  optionB              String?
+  optionC              String?
+  optionD              String?
+  questionImageUrl     String?
   maximumMarks         Float
   isOptional           Boolean            @default(false)
   choiceGroup          String?
@@ -572,6 +577,7 @@ model BoardExamAttempt {
   writingEndsAt        DateTime
   uploadDeadlineAt     DateTime
   submittedAt          DateTime?
+  answersJson          String?
   status               String            @default("IN_PROGRESS") // IN_PROGRESS, UPLOAD_PENDING, SUBMITTED, UNDER_EVALUATION, EVALUATION_COMPLETED, RESULT_PUBLISHED, RESUBMISSION_REQUIRED
   resubmissionAllowed  Boolean           @default(false)
   receiptCode          String?           @unique
