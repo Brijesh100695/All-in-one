@@ -224,7 +224,8 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       setQueuedFiles((old) => { const { [kind]: _uploaded, ...rest } = old; return rest; });
       setProgress((old) => ({ ...old, [kind]: 100 }));
       setNotice(`${assetLabels[kind]} uploaded and verified.`);
-      if (kind === 'ANSWER_KEY') await importAnswersFromPdf(file);
+      if (kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, savedPaper);
+      if (kind === 'ANSWER_KEY') await importAnswersFromPdf(file, savedPaper);
       return { success: true, paper: savedPaper };
     } catch (cause: any) {
       setProgress((old) => ({ ...old, [kind]: 0 }));
@@ -244,7 +245,6 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       return;
     }
     await upload(kind, file);
-    if (kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file);
   };
 
   const preview = async (kind: AssetKind) => {
@@ -305,14 +305,14 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     setNotice('Supplied Carbon and Its Compounds answer key imported. Review the 50 options, then save the draft.');
     setError('');
   };
-  const importQuestionsFromPdf = async (localFile?: File) => {
-    if (!localFile && !paper?.questionPaperAvailable) { setError('Upload and verify the Question Paper PDF first.'); return; }
+  const importQuestionsFromPdf = async (localFile?: File, targetPaper = paper) => {
+    if (!localFile && !targetPaper?.questionPaperAvailable) { setError('Upload and verify the Question Paper PDF first.'); return; }
     if (form.questions.length && !confirm('Replace the current question rows with text extracted from the uploaded PDF? Review is still required before saving or publishing.')) return;
     setBusy(true); setError('');
     try {
       const result = localFile
-        ? await api.extractBoardPaperQuestionsFromFile(portal, paper.id, localFile, (percent) => setProgress((old) => ({ ...old, QUESTION_PAPER: percent })))
-        : await api.importBoardPaperQuestionsFromPdf(portal, paper.id);
+        ? await api.extractBoardPaperQuestionsFromFile(portal, targetPaper.id, localFile, (percent) => setProgress((old) => ({ ...old, QUESTION_PAPER: percent })))
+        : await api.importBoardPaperQuestionsFromPdf(portal, targetPaper.id);
       if (!result.questions?.length) throw new Error(result.warning || 'No numbered questions were detected in this PDF.');
       setForm((old: any) => ({ ...old, questions: result.questions }));
       const optionCount = result.questions.reduce((total: number, question: any) => total + ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(question[key])).length, 0);
@@ -320,13 +320,13 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       setNotice(`Imported questions: ${result.questions.length} · options: ${optionCount}/200 · correct answers: ${result.questions.filter((question: any) => question.correctOption).length}/50 · review required: ${reviewCount}. Save after checking the extracted text.`);
     } catch (cause: any) { setError(cause.message || 'Question extraction failed.'); } finally { setBusy(false); }
   };
-  const importAnswersFromPdf = async (localFile?: File) => {
-    if (!localFile && !paper?.answerKeyAvailable) { setError('Upload and verify the private Answer Key PDF first.'); return; }
+  const importAnswersFromPdf = async (localFile?: File, targetPaper = paper) => {
+    if (!localFile && !targetPaper?.answerKeyAvailable) { setError('Upload and verify the private Answer Key PDF first.'); return; }
     setBusy(true); setError('');
     try {
       const result = localFile
-        ? await api.extractBoardAnswerKeyFromFile(portal, paper.id, localFile, (percent) => setProgress((old) => ({ ...old, ANSWER_KEY: percent })))
-        : await api.extractBoardAnswerKey(portal, paper.id);
+        ? await api.extractBoardAnswerKeyFromFile(portal, targetPaper.id, localFile, (percent) => setProgress((old) => ({ ...old, ANSWER_KEY: percent })))
+        : await api.extractBoardAnswerKey(portal, targetPaper.id);
       const byNumber = new Map((result.answers || []).map((answer: any) => [String(answer.questionNumber), answer.correctOption]));
       setForm((old: any) => ({ ...old, questions: old.questions.map((question: any) => byNumber.has(String(question.questionNumber)) ? { ...question, correctOption: byNumber.get(String(question.questionNumber)) } : question) }));
       const questionNumbers = new Set(form.questions.map((question: any) => String(question.questionNumber)));
