@@ -88,6 +88,7 @@ export interface Exam {
   categoryId: string;
   status: string;
   isComingSoon?: boolean;
+  accessMode?: string;
   portalHeadline?: string;
   latestNotification?: string;
   notificationDate?: string;
