@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import { BoardAssignment } from '@prisma/client';
 import { prisma } from '../prisma';
-import { generateToken, authenticate, AuthUser } from '../middleware/auth';
+import { generateToken, authenticate, requireRole, AuthUser } from '../middleware/auth';
 import { login } from '../controllers/auth.controller';
 
 const router = Router();
@@ -495,6 +495,25 @@ router.post('/board-enrollment', authenticate, async (req: Request, res: Respons
   });
   const payload: AuthUser = { id: updated.id, userId: updated.id, email: updated.email, name: updated.name, role: updated.role as AuthUser['role'], studentId: updated.studentId || undefined, targetExamId: updated.targetExamId || undefined, boardAssignment: updated.boardAssignment || undefined };
   res.json({ user: payload, token: generateToken(payload), boardAssignment: updated.boardAssignment, portal });
+});
+
+// Exceptional corrections are administrator-only, explicitly confirmed, and
+// permanently auditable. Students have no corresponding update endpoint.
+router.patch('/admin/board-assignment/:userId', authenticate, requireRole(['ADMIN']), async (req: Request, res: Response) => {
+  const board = req.body?.boardAssignment;
+  const reason = String(req.body?.reason || '').trim().slice(0, 1000);
+  if (!['UP_BOARD_CLASS_10', 'CBSE_CLASS_10'].includes(board) || req.body?.confirmation !== 'CONFIRM_BOARD_CHANGE' || !reason) {
+    return void res.status(400).json({ error: 'Board, written reason, and explicit CONFIRM_BOARD_CHANGE confirmation are required.' });
+  }
+  const student = await prisma.user.findUnique({ where: { id: req.params.userId } });
+  if (!student || student.role !== 'STUDENT') return void res.status(404).json({ error: 'Student account not found.' });
+  if (student.boardAssignment === board) return void res.status(409).json({ error: 'The student is already assigned to this board.' });
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({ where: { id: student.id }, data: { boardAssignment: board, boardAssignedAt: new Date() } });
+    await tx.boardAssignmentAudit.create({ data: { userId: student.id, previousBoard: student.boardAssignment, assignedBoard: board, changedById: req.user!.id, reason } });
+    return user;
+  });
+  res.json({ user: { id: updated.id, email: updated.email, boardAssignment: updated.boardAssignment } });
 });
 
 // ----------------------------------------------------------------------------

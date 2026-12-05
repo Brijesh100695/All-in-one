@@ -61,7 +61,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   const boardPortal = exams.find((ex) => ex.slug === 'up-board-class-10');
-  const boardVisible = Boolean(boardPortal && !boardPortal.isComingSoon);
+  const boardVisible = Boolean(boardPortal && !boardPortal.isComingSoon && (selectedCategory === 'ALL' || selectedCategory === 'BOARD'));
+  const boardMatchesSearch = !searchQuery.trim() || ['board exams', 'class 10', 'up board', 'cbse board', 'written examination'].some((term) => term.includes(searchQuery.trim().toLowerCase()));
   const filteredExams = exams.filter((ex) => {
     if (ex.slug === 'up-board-class-10' || ex.slug === 'cbse-class-10') return false;
     if (selectedCategory !== 'ALL' && ex.category?.code !== selectedCategory) return false;
@@ -139,6 +140,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <div className="flex max-w-full gap-1.5 overflow-x-auto pb-1 scrollbar-none">
             <button onClick={() => setSelectedCategory('ALL')} className={`min-h-10 shrink-0 rounded-md px-3 text-xs font-semibold ${selectedCategory === 'ALL' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>All Exams</button>
+            <button onClick={() => setSelectedCategory('BOARD')} className={`min-h-10 shrink-0 rounded-md px-3 text-xs font-semibold ${selectedCategory === 'BOARD' ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>Board Exams</button>
             {categories.slice(0, 5).map((category) => (
               <button key={category.id} onClick={() => setSelectedCategory(category.code)} className={`min-h-10 shrink-0 rounded-md px-3 text-xs font-semibold ${selectedCategory === category.code ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-600'}`}>{category.name}</button>
             ))}
@@ -153,7 +155,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
             {loading ? (
               [1, 2, 3, 4].map((item) => <div key={item} className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />)
-            ) : filteredExams.length === 0 ? (
+            ) : filteredExams.length === 0 && !boardVisible ? (
               <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">No examinations match your search.</div>
             ) : filteredExams.map((exam) => {
               const pattern = exam.patternVersions?.[0];
@@ -339,16 +341,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div key={n} className="h-48 rounded-xl bg-white border border-slate-200 animate-pulse" />
             ))}
           </div>
-        ) : filteredExams.length === 0 && searchQuery.trim() && !'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase()) ? (
+        ) : filteredExams.length === 0 && searchQuery.trim() && !boardMatchesSearch ? (
           <div className="p-10 bg-white rounded-xl border border-slate-200 text-center text-xs text-slate-500">
             No examinations match your search query.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {boardVisible && (!searchQuery.trim() || 'up board class 10 written practice'.includes(searchQuery.trim().toLowerCase())) && (
+            {false && boardVisible && boardMatchesSearch && (
               <div onClick={onOpenUpBoard} className="bg-white rounded-xl border border-blue-200 hover:border-blue-500 p-5 shadow-sm flex flex-col justify-between space-y-4 transition-all cursor-pointer group" style={{ borderTopWidth: '3px', borderTopColor: '#2563EB' }}>
                 <div className="space-y-2.5"><div className="flex items-start justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">Written examination</span><span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Portal Active</span></div><div><h3 className="text-base font-extrabold text-slate-900 group-hover:text-blue-600">{boardPortal?.shortName}</h3><p className="text-[11px] text-slate-500">{boardPortal?.conductingBody}</p></div><p className="text-xs text-slate-600 leading-relaxed">{boardPortal?.portalHeadline || boardPortal?.description}</p></div>
                 <div className="space-y-3 pt-2 border-t border-slate-100"><p className="text-[11px] font-semibold text-slate-700">Hindi · English · Mathematics · Science · Social Science · Sanskrit</p><button type="button" onClick={(e) => { e.stopPropagation(); onOpenUpBoard(); }} className="w-full py-2 rounded-lg bg-[#2563EB] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"><span>Open Written Portal</span><ArrowRight className="w-3.5 h-3.5" /></button></div>
+              </div>
+            )}
+            {boardVisible && boardMatchesSearch && (
+              <div onClick={onOpenUpBoard} className="bg-white rounded-xl border border-blue-200 hover:border-blue-500 p-5 shadow-sm flex flex-col justify-between space-y-4 transition-all cursor-pointer group" style={{ borderTopWidth: '3px', borderTopColor: '#2563EB' }}>
+                <div className="space-y-2.5"><div className="flex items-start justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100">Written examination</span><span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">Portal Active</span></div><div><h3 className="text-base font-extrabold text-slate-900 group-hover:text-blue-600">Board Exams — Class 10</h3><p className="text-[11px] text-slate-500">UP Board &amp; CBSE Board</p></div><p className="text-xs text-slate-600 leading-relaxed">Written model papers, handwritten answer sheet submission, manual copy checking and performance reports.</p></div>
+                <div className="space-y-3 pt-2 border-t border-slate-100"><p className="text-[11px] font-semibold text-slate-700">UP Board · CBSE Board · Class 10</p><button type="button" onClick={(e) => { e.stopPropagation(); onOpenUpBoard(); }} className="w-full py-2 rounded-lg bg-[#2563EB] text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5"><span>Open Board Exams</span><ArrowRight className="w-3.5 h-3.5" /></button></div>
               </div>
             )}
             {filteredExams.map((ex) => {
