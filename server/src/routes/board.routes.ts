@@ -262,7 +262,8 @@ router.get('/attempts/:attemptId/result', authenticate, async (req, res) => {
   const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) }, ...(isStaff(req) ? {} : { userId: userId(req) }) }, include: { paper: { include: { subject: true } }, result: true, evaluation: { include: { questionMarks: { include: { question: true } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } } } });
   if (!attempt?.result || !attempt.evaluation || attempt.evaluation.status !== 'PUBLISHED') return res.status(404).json({ error: 'Published result not found.' });
   const safeEvaluation = { ...attempt.evaluation, questionMarks: attempt.evaluation.questionMarks.map((mark: any) => ({ ...mark, question: { id: mark.question.id, questionNumber: mark.question.questionNumber, maximumMarks: mark.question.maximumMarks } })) };
-  res.json({ attempt, result: attempt.result, evaluation: safeEvaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
+  const safeAttempt = { ...attempt, evaluation: safeEvaluation };
+  res.json({ attempt: safeAttempt, result: attempt.result, evaluation: safeEvaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
 });
 
 // ------------------------- ADMINISTRATION ----------------------------------
