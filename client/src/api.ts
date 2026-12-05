@@ -1109,7 +1109,21 @@ export const api = {
   updateBoardPaper: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   launchBoardPaperNow: (portal: string, id: string) => request<any>(`/${portal}/admin/papers/${id}/launch-now`, { method: 'POST' }),
   boardPaperAssetIntent: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME', file: File) => request<any>(`/${portal}/admin/papers/${id}/assets/upload-intent`, { method: 'POST', body: JSON.stringify({ kind, filename: file.name, contentType: file.type, byteSize: file.size }) }),
+  uploadBoardPaperAsset: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME', file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/${portal}/admin/papers/${id}/assets/upload`);
+    const token = getStoredToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/pdf');
+    xhr.setRequestHeader('X-Board-Asset-Kind', kind);
+    xhr.setRequestHeader('X-Board-Filename', file.name.slice(0, 120));
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.max(1, Math.round((event.loaded / event.total) * 100))); };
+    xhr.onerror = () => reject(new Error('Network upload failed. Please retry the PDF.'));
+    xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `Upload failed (${xhr.status}). Please retry.`)); } catch { reject(new Error('Upload response was invalid. Please retry.')); } };
+    xhr.send(file);
+  }),
   completeBoardPaperAsset: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME', file: File, storageKey: string) => request<any>(`/${portal}/admin/papers/${id}/assets/complete`, { method: 'POST', body: JSON.stringify({ kind, filename: file.name, byteSize: file.size, storageKey }) }),
+  importBoardPaperQuestionsFromPdf: (portal: string, id: string) => request<any>(`/${portal}/admin/papers/${id}/questions/import-pdf`, { method: 'POST' }),
   getBoardPaperAssetUrl: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME') => request<any>(`/${portal}/admin/papers/${id}/assets/${kind}`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),

@@ -190,17 +190,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     setProgress((old) => ({ ...old, [kind]: 1 }));
     setError('');
     try {
-      const intent = await api.boardPaperAssetIntent(portal, targetPaper.id, kind, file);
-      await new Promise<void>((resolve, reject) => {
-        const request = new XMLHttpRequest();
-        request.open('PUT', intent.uploadUrl);
-        Object.entries(intent.requiredHeaders).forEach(([key, value]) => request.setRequestHeader(key, String(value)));
-        request.upload.onprogress = (event) => event.lengthComputable && setProgress((old) => ({ ...old, [kind]: Math.round(event.loaded / event.total * 90) }));
-        request.onload = () => request.status >= 200 && request.status < 300 ? resolve() : reject(new Error(`Upload failed (${request.status}). Please retry.`));
-        request.onerror = () => reject(new Error('Network upload failed. Please retry.'));
-        request.send(file);
-      });
-      const complete = await api.completeBoardPaperAsset(portal, targetPaper.id, kind, file, intent.storageKey);
+      const complete = await api.uploadBoardPaperAsset(portal, targetPaper.id, kind, file, (percent) => setProgress((old) => ({ ...old, [kind]: percent })));
       const savedPaper = { ...targetPaper, ...complete.paper, questions: targetPaper.questions || form.questions };
       select(savedPaper, true);
       await onReload();
@@ -243,6 +233,17 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     setNotice('Supplied Carbon and Its Compounds answer key imported. Review the 50 options, then save the draft.');
     setError('');
   };
+  const importQuestionsFromPdf = async () => {
+    if (!paper?.questionPaperAvailable) { setError('Upload and verify the Question Paper PDF first.'); return; }
+    if (form.questions.length && !confirm('Replace the current question rows with text extracted from the uploaded PDF? Review is still required before saving or publishing.')) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api.importBoardPaperQuestionsFromPdf(portal, paper.id);
+      if (!result.questions?.length) throw new Error(result.warning || 'No numbered questions were detected in this PDF.');
+      setForm((old: any) => ({ ...old, questions: result.questions }));
+      setNotice(`${result.questions.length} question rows extracted from the PDF. Review every question and option before saving.`);
+    } catch (cause: any) { setError(cause.message || 'Question extraction failed.'); } finally { setBusy(false); }
+  };
   const updateQuestion = (index: number, key: string, value: any) => set('questions', form.questions.map((question: any, row: number) => row === index ? { ...question, [key]: value } : question));
   const addQuestion = () => set('questions', [...form.questions, { questionNumber: String(form.questions.length + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }]);
   const deleteQuestion = (index: number) => set('questions', form.questions.filter((_: any, row: number) => row !== index).map((question: any, row: number) => ({ ...question, questionNumber: String(row + 1) })));
@@ -264,6 +265,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     ? toIstInput(new Date(new Date(`${form.submissionDeadlineAt}:00+05:30`).getTime() - Number(form.finalUploadWindowSeconds || 0) * 1_000))
     : '';
 
+  const importButton = paper?.questionPaperAvailable && portal === 'up-board-class-10' ? <button type="button" onClick={importQuestionsFromPdf} disabled={busy} className="rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract questions from uploaded PDF</button> : null;
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">{boardLabel}</p><h2 className="text-2xl font-bold text-slate-900">Examination Management</h2></div>
@@ -272,6 +274,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     {submissions.length > 0 && <section className="rounded-xl border border-blue-100 bg-blue-50 p-3"><b className="text-sm">Copy checking queue</b>{submissions.map((submission) => <button key={submission.id} onClick={() => onOpenSubmission(submission.id)} className="ml-3 mt-2 rounded border bg-white px-3 py-1 text-xs font-bold text-blue-700">Check {submission.paper.title}</button>)}</section>}
     {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
     {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+    {importButton && <div className="flex justify-end">{importButton}</div>}
     <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="rounded-xl bg-white p-3 ring-1 ring-slate-200"><p className="mb-3 text-sm font-bold">Saved papers</p>{papers.length ? papers.map((item) => <button key={item.id} onClick={() => select(item)} className={`mb-2 w-full rounded-lg border p-3 text-left text-sm ${paper?.id === item.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}><b className="block">{item.title}</b><span className="block text-xs text-slate-500">{item.subject.name} · {item.paperCode}</span><span className="block pt-1 text-xs">{item.questionPaperAvailable ? 'PDF ready' : 'PDF required'} · {item.status}{portal === 'up-board-class-10' ? ` · ${item._count?.registrations || 0} registered` : ''} · Edit</span></button>) : <p className="p-2 text-sm text-slate-500">No papers yet.</p>}</aside>
       <main className="min-w-0 overflow-hidden rounded-xl bg-white p-4 sm:p-6 ring-1 ring-slate-200">

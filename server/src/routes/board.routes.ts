@@ -1,5 +1,6 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { BoardAssignment } from '@prisma/client';
 import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
@@ -7,6 +8,8 @@ import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
+const nodeRequire = createRequire(import.meta.url);
+const pdfParse: any = nodeRequire('pdf-parse');
 const MAX_PAGES = Math.max(1, Number(process.env.BOARD_MAX_PAGES || 40));
 const MAX_FILE_BYTES = Math.max(1_000_000, Number(process.env.BOARD_MAX_FILE_BYTES || 15 * 1024 * 1024));
 const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
@@ -420,6 +423,54 @@ router.post('/admin/papers/:id/launch-now', authenticate, requireRole(['ADMIN'])
 // Paper assets use server-issued, board-scoped private keys. A draft ID is always
 // required, so a file can never be attached to another board's paper.
 router.post('/admin/papers/:id/assets/upload-intent', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const filename = cleanText(req.body.filename, 120); const size = Number(req.body.byteSize || 0); if (cleanText(req.body.contentType).toLowerCase() !== pdfType || !filename.toLowerCase().endsWith('.pdf') || !size || size > MAX_FILE_BYTES) return void res.status(400).json({ error: `Select a PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` }); const key = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`; res.json({ storageKey: key, uploadUrl: presignObject('PUT', key, pdfType, 900), requiredHeaders: { 'Content-Type': pdfType }, maxBytes: MAX_FILE_BYTES }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private upload storage is unavailable.' }); } });
+
+// Browser-to-R2 PUTs can be blocked by a customer's bucket CORS policy. This
+// authenticated raw-PDF fallback keeps the same private key/verification rules
+// while sending the bytes server-to-storage, with no public object exposure.
+router.post('/admin/papers/:id/assets/upload', authenticate, requireRole(['ADMIN']), express.raw({ type: pdfType, limit: MAX_FILE_BYTES }), async (req, res) => {
+  try {
+    const board = boardFor(req);
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } });
+    if (!paper) return void res.status(404).json({ error: 'Paper not found.' });
+    const field = assetField(req.header('X-Board-Asset-Kind') || 'QUESTION_PAPER');
+    const filename = cleanText(req.header('X-Board-Filename'), 120);
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+    if (!filename.toLowerCase().endsWith('.pdf') || !body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return void res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
+    const key = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`;
+    const put = await fetch(presignObject('PUT', key, pdfType, 900), { method: 'PUT', headers: { 'Content-Type': pdfType }, body });
+    if (!put.ok) return void res.status(502).json({ error: `Storage upload failed (${put.status}). Please retry.` });
+    await inspectObject(key, pdfType, body.length);
+    const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } });
+    res.status(201).json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' });
+  } catch (error: any) { res.status(400).json({ error: error.message || 'PDF upload failed. Please retry.' }); }
+});
+
+router.post('/admin/papers/:id/questions/import-pdf', authenticate, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'PDF question import is scoped to UP Board Class 10.' });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    if (!paper?.questionPaperKey) return res.status(400).json({ error: 'Upload and verify the Question Paper PDF before importing questions.' });
+    const response = await fetch(presignObject('GET', paper.questionPaperKey, undefined, 120));
+    if (!response.ok) throw new Error('The stored question-paper PDF could not be read. Retry the upload.');
+    const parsed = await pdfParse(Buffer.from(await response.arrayBuffer()));
+    const lines = String(parsed.text || '').split(/\r?\n/).map((line: string) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const rows: any[] = [];
+    let current: any = null;
+    const optionPattern = /^(?:\(?([ABCD])\)?|\(?([कखगघ])\)?)[\s.)\-:]+(.+)$/i;
+    const questionPattern = /^(\d{1,3})[.)\-:]\s*(.+)$/;
+    for (const line of lines) {
+      const question = line.match(questionPattern);
+      if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: question[2], optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }; continue; }
+      if (!current) continue;
+      const option = line.match(optionPattern);
+      if (option) { const key = ({ A: 'optionA', B: 'optionB', C: 'optionC', D: 'optionD', क: 'optionA', ख: 'optionB', ग: 'optionC', घ: 'optionD' } as any)[String(option[1] || option[2]).toUpperCase()]; if (key) current[key] = option[3].trim(); continue; }
+      if (!/^\d+\s*(?:\.|\)|-|:)/.test(line) && !/^(?:answer|उत्तर|निर्देश|instructions?)/i.test(line)) current.title = `${current.title} ${line}`.trim();
+    }
+    if (current) rows.push(current);
+    const questions = rows.filter((row) => row.title && Object.values({ A: row.optionA, B: row.optionB, C: row.optionC, D: row.optionD }).some(Boolean)).slice(0, 200);
+    res.json({ questions, extractedTextLength: String(parsed.text || '').length, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' });
+  } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract questions from this PDF.' }); }
+});
 router.post('/admin/papers/:id/assets/complete', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const key = cleanText(req.body.storageKey, 500); const prefix = `board/private/${board}/admin/${paper.id}/${field}/`; if (!key.startsWith(prefix)) return void res.status(400).json({ error: 'Unverified storage key.' }); await inspectObject(key, pdfType, Number(req.body.byteSize || 0)); const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } }); res.json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' }); } catch (error: any) { res.status(400).json({ error: error.message || 'PDF validation failed.' }); } });
 router.get('/admin/papers/:id/assets/:kind', authenticate, requireRole(staffRoles), async (req, res) => { try { const board = boardFor(req); const field = assetField(req.params.kind); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); const key = paper?.[field]; if (!key) return void res.status(404).json({ error: 'PDF has not been uploaded.' }); res.json({ url: presignObject('GET', key, undefined, 300), private: true }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to preview PDF.' }); } });
 
