@@ -1,0 +1,182 @@
+import React, { useEffect, useState } from 'react';
+import { api } from '../api';
+
+type AssetKind = 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME';
+
+const assetLabels: Record<AssetKind, string> = {
+  QUESTION_PAPER: 'Question Paper PDF',
+  ANSWER_KEY: 'Answer Key PDF',
+  MARKING_SCHEME: 'Marking Scheme PDF',
+};
+
+const toIstInput = (value?: string | null) => {
+  if (!value) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(value)).reduce((out: any, part) => ({ ...out, [part.type]: part.value }), {});
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+};
+
+const fromIstInput = (value: string) => value ? new Date(`${value}:00+05:30`).toISOString() : null;
+
+const blank = (subjectId = '') => ({
+  subjectId, title: '', paperCode: '', examinationYear: 2026, paperType: 'MODEL_PAPER', medium: 'HINDI',
+  maximumMarks: 70, readingTimeMinutes: 15, durationMinutes: 195, finalUploadWindowSeconds: 120,
+  scheduledStartAt: '', submissionDeadlineAt: '', instructions: '', accessType: 'free',
+  allowPaperDownload: false, allowFractionalMarks: true, passPercentage: 33, questions: [] as any[],
+});
+
+export function UpBoardPaperEditor({ subjects, papers, submissions, onReload, onOpenSubmission }: {
+  subjects: any[];
+  papers: any[];
+  submissions: any[];
+  onReload: () => Promise<void>;
+  onOpenSubmission: (id: string) => void;
+}) {
+  const science = subjects.find((subject) => subject.code === '931');
+  const [paper, setPaper] = useState<any>(null);
+  const [form, setForm] = useState<any>(blank(science?.id || subjects[0]?.id));
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [retryFiles, setRetryFiles] = useState<Partial<Record<AssetKind, File>>>({});
+
+  useEffect(() => {
+    if (!form.subjectId && subjects.length) setForm((old: any) => ({ ...old, subjectId: science?.id || subjects[0].id }));
+  }, [subjects, science?.id]);
+
+  const set = (key: string, value: any) => setForm((old: any) => ({ ...old, [key]: value }));
+  const available = (kind: AssetKind) => kind === 'QUESTION_PAPER'
+    ? paper?.questionPaperAvailable
+    : kind === 'ANSWER_KEY' ? paper?.answerKeyAvailable : paper?.markingSchemeAvailable;
+
+  const select = (next: any) => {
+    setPaper(next);
+    setForm({
+      ...blank(next.subjectId), ...next,
+      scheduledStartAt: toIstInput(next.scheduledStartAt),
+      submissionDeadlineAt: toIstInput(next.submissionDeadlineAt),
+      instructions: (next.instructions || []).join('\n'), questions: next.questions || [],
+    });
+    setRetryFiles({});
+    setNotice('');
+    setError('');
+  };
+
+  const create = () => {
+    setPaper(null);
+    setForm(blank(science?.id || subjects[0]?.id));
+    setRetryFiles({});
+    setNotice('');
+    setError('');
+  };
+
+  const payload = (status: string) => ({
+    ...form,
+    status,
+    instructions: form.instructions.split('\n').map((value: string) => value.trim()).filter(Boolean),
+    scheduledStartAt: fromIstInput(form.scheduledStartAt),
+    submissionDeadlineAt: fromIstInput(form.submissionDeadlineAt),
+    maximumMarks: Number(form.maximumMarks), durationMinutes: Number(form.durationMinutes),
+    readingTimeMinutes: Number(form.readingTimeMinutes), finalUploadWindowSeconds: Number(form.finalUploadWindowSeconds),
+    examinationYear: Number(form.examinationYear), passPercentage: Number(form.passPercentage),
+  });
+
+  const save = async (status = 'DRAFT') => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!form.subjectId || !form.title.trim() || !form.paperCode.trim()) {
+        throw new Error('Select a subject and enter the paper title and paper code.');
+      }
+      if (status === 'PUBLISHED' && !paper?.questionPaperAvailable) {
+        throw new Error('Upload the verified Question Paper PDF before publishing.');
+      }
+      if (status === 'PUBLISHED' && !confirm('Publish this paper? A scheduled paper stays inaccessible until its IST start time.')) return;
+      const result = paper
+        ? await api.updateBoardPaper('up-board-class-10', paper.id, payload(status))
+        : await api.createBoardPaper('up-board-class-10', payload('DRAFT'));
+      select(result.paper);
+      await onReload();
+      setNotice(status === 'PUBLISHED' ? 'Paper published successfully.' : 'Draft saved. You can now upload its private PDFs.');
+    } catch (cause: any) {
+      setError(cause.message || 'Unable to save the paper.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const upload = async (kind: AssetKind, file?: File) => {
+    if (!file) return;
+    if (!paper) return setError('Save Draft first. Upload controls activate immediately after the draft is created.');
+    setRetryFiles((old) => ({ ...old, [kind]: file }));
+    if (file.type !== 'application/pdf' || file.size > 15 * 1024 * 1024) {
+      return setError('Choose a PDF file no larger than 15 MB.');
+    }
+    const signature = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    if (String.fromCharCode(...signature) !== '%PDF') return setError('The file does not have a valid PDF signature.');
+    setProgress((old) => ({ ...old, [kind]: 1 }));
+    setError('');
+    try {
+      const intent = await api.boardPaperAssetIntent('up-board-class-10', paper.id, kind, file);
+      await new Promise<void>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open('PUT', intent.uploadUrl);
+        Object.entries(intent.requiredHeaders).forEach(([key, value]) => request.setRequestHeader(key, String(value)));
+        request.upload.onprogress = (event) => event.lengthComputable && setProgress((old) => ({ ...old, [kind]: Math.round(event.loaded / event.total * 90) }));
+        request.onload = () => request.status >= 200 && request.status < 300 ? resolve() : reject(new Error(`Upload failed (${request.status}). Please retry.`));
+        request.onerror = () => reject(new Error('Network upload failed. Please retry.'));
+        request.send(file);
+      });
+      const complete = await api.completeBoardPaperAsset('up-board-class-10', paper.id, kind, file, intent.storageKey);
+      select(complete.paper);
+      await onReload();
+      setProgress((old) => ({ ...old, [kind]: 100 }));
+      setNotice(`${assetLabels[kind]} uploaded and verified.`);
+    } catch (cause: any) {
+      setProgress((old) => ({ ...old, [kind]: 0 }));
+      setError(cause.message || 'Upload failed. Retry the selected file.');
+    }
+  };
+
+  const preview = async (kind: AssetKind) => {
+    try {
+      const response = await api.getBoardPaperAssetUrl('up-board-class-10', paper.id, kind);
+      window.open(response.url, '_blank', 'noopener,noreferrer');
+    } catch (cause: any) {
+      setError(cause.message || 'Unable to open the private PDF preview.');
+    }
+  };
+
+  const inputFields = [
+    ['subjectId', 'Subject'], ['title', 'Question paper title'], ['paperCode', 'Paper code'],
+    ['examinationYear', 'Examination year'], ['maximumMarks', 'Maximum marks'],
+    ['readingTimeMinutes', 'Reading time (minutes)'], ['durationMinutes', 'Total duration (minutes)'],
+    ['finalUploadWindowSeconds', 'Final upload window (seconds)'],
+  ];
+
+  return <div className="space-y-5">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">UP Board Class 10</p><h2 className="text-2xl font-bold text-slate-900">Examination Management</h2></div>
+      <button onClick={create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">+ New Science paper</button>
+    </header>
+    {submissions.length > 0 && <section className="rounded-xl border border-blue-100 bg-blue-50 p-3"><b className="text-sm">Copy checking queue</b>{submissions.map((submission) => <button key={submission.id} onClick={() => onOpenSubmission(submission.id)} className="ml-3 mt-2 rounded border bg-white px-3 py-1 text-xs font-bold text-blue-700">Check {submission.paper.title}</button>)}</section>}
+    {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
+    {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+    <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
+      <aside className="rounded-xl bg-white p-3 ring-1 ring-slate-200"><p className="mb-3 text-sm font-bold">Saved papers</p>{papers.length ? papers.map((item) => <button key={item.id} onClick={() => select(item)} className={`mb-2 w-full rounded-lg border p-3 text-left text-sm ${paper?.id === item.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}><b className="block">{item.title}</b><span className="block text-xs text-slate-500">{item.subject.name} · {item.paperCode}</span><span className="block pt-1 text-xs">{item.questionPaperAvailable ? 'PDF ready' : 'PDF required'} · {item.status} · Edit</span></button>) : <p className="p-2 text-sm text-slate-500">No papers yet.</p>}</aside>
+      <main className="min-w-0 rounded-xl bg-white p-4 sm:p-6 ring-1 ring-slate-200">
+        <div className="mb-5 flex items-center justify-between"><div><h3 className="text-lg font-bold">{paper ? 'Edit question paper' : 'Create question paper draft'}</h3><p className="text-sm text-slate-500">All schedule entries are saved in IST.</p></div><span className="rounded bg-slate-100 px-2 py-1 text-xs font-bold">{paper?.status || 'NEW'}</span></div>
+        <div className="grid gap-4 sm:grid-cols-2">{inputFields.map(([key, label]) => <label key={key} className="text-sm font-semibold text-slate-700">{label}{key === 'subjectId' ? <select value={form.subjectId} onChange={(event) => set(key, event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="">Select subject</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · {subject.code}</option>)}</select> : <input required value={form[key]} onChange={(event) => set(key, event.target.value)} type={['examinationYear', 'maximumMarks', 'readingTimeMinutes', 'durationMinutes', 'finalUploadWindowSeconds'].includes(key) ? 'number' : 'text'} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" />}</label>)}
+          <label className="text-sm font-semibold text-slate-700">Start time (IST)<input type="datetime-local" value={form.scheduledStartAt} onChange={(event) => set('scheduledStartAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
+          <label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
+        </div>
+        <label className="mt-4 block text-sm font-semibold text-slate-700">Instructions<textarea value={form.instructions} onChange={(event) => set('instructions', event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" placeholder="One instruction per line" /></label>
+        <section className="mt-6"><div className="mb-3"><h4 className="text-base font-bold">Private PDF uploads</h4><p className="text-sm text-slate-500">{paper ? 'Files are private and verified before the paper record is updated.' : 'Save the draft first. The upload controls are intentionally disabled until a secure paper ID exists.'}</p></div><div className="grid gap-3 md:grid-cols-3">{(Object.keys(assetLabels) as AssetKind[]).map((kind) => <div key={kind} className={`rounded-xl border p-4 ${paper ? 'border-slate-300' : 'border-slate-200 bg-slate-50 opacity-70'}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (paper) upload(kind, event.dataTransfer.files?.[0]); }}><b className="block text-sm">{assetLabels[kind]}</b><p className="my-2 text-xs text-slate-500">PDF · 15 MB maximum · {available(kind) ? 'Verified' : kind === 'QUESTION_PAPER' ? 'Required before publishing' : 'Optional private administration file'}</p><input id={`${kind}-${paper?.id || 'new'}`} disabled={!paper} type="file" accept="application/pdf" className="hidden" onChange={(event) => upload(kind, event.target.files?.[0])} /><div className="flex flex-wrap gap-2"><label htmlFor={`${kind}-${paper?.id || 'new'}`} className={`rounded px-3 py-2 text-xs font-bold text-white ${paper ? 'cursor-pointer bg-[#2563EB]' : 'cursor-not-allowed bg-slate-400'}`}>{available(kind) ? 'Replace PDF' : 'Upload PDF'}</label>{available(kind) && <button onClick={() => preview(kind)} className="rounded border px-3 py-2 text-xs font-bold">Preview</button>}{retryFiles[kind] && progress[kind] === 0 && paper && <button onClick={() => upload(kind, retryFiles[kind])} className="rounded border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">Retry</button>}</div>{progress[kind] > 0 && <div className="mt-3 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-blue-600" style={{ width: `${progress[kind]}%` }} /></div>}</div>)}</div></section>
+        <footer className="mt-6 flex flex-wrap gap-3 border-t pt-4"><button disabled={busy} onClick={() => save('DRAFT')} className="rounded-lg bg-[#111B35] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Save Draft</button><button disabled={busy || !paper?.questionPaperAvailable} onClick={() => save('PUBLISHED')} className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">Publish</button>{paper && <button disabled={busy} onClick={() => save('ARCHIVED')} className="rounded-lg border border-amber-300 px-4 py-2.5 text-sm font-bold text-amber-800 disabled:opacity-50">Archive</button>}</footer>
+      </main>
+    </div>
+  </div>;
+}
