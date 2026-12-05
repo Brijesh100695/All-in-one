@@ -144,6 +144,10 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       if (status === 'PUBLISHED' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && (!paper?.answerKeyAvailable || form.questions.length !== 50 || form.questions.some((question: any) => !['A', 'B', 'C', 'D'].includes(String(question.correctOption || '').toUpperCase())))) {
         throw new Error('MCQ publication requires the private Answer Key PDF and reviewed A–D answers for all 50 questions.');
       }
+      if (status === 'PUBLISHED' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode)) {
+        const incomplete = form.questions.filter((question: any) => !String(question.title || '').trim() || ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !String(question[key] || '').trim())).map((question: any) => question.questionNumber);
+        if (incomplete.length) throw new Error(`Complete question text and options for questions: ${incomplete.slice(0, 12).join(', ')}${incomplete.length > 12 ? '…' : ''}.`);
+      }
       if (status === 'PUBLISHED' && !confirm('Publish this paper? A scheduled paper stays inaccessible until its IST start time.')) return;
       const result = paper
         ? await api.updateBoardPaper(portal, paper.id, payload(status))

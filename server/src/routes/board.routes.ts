@@ -99,23 +99,55 @@ async function inspectObject(key: string, contentType: string, expectedBytes: nu
 }
 async function extractMcqQuestions(buffer: Buffer) {
   const parsed = await pdfParse(buffer);
-  const lines = String(parsed.text || '').split(/\r?\n/).map((line: string) => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return parseMcqQuestionsText(String(parsed.text || ''));
+}
+export function parseMcqQuestionsText(rawText: string) {
+  const sourceText = String(rawText || '').normalize('NFC');
+  const lines = sourceText.split(/\r?\n/).map((line: string) => line.replace(/\s+/g, ' ').trim()).filter((line: string) => line && !/^page\s*\d+(?:\s*of\s*\d+)?$/i.test(line) && !/^\d+\s*\/\s*\d+$/.test(line));
   const rows: any[] = [];
   let current: any = null;
-  const optionPattern = /^(?:\(?([ABCD])\)?|\(?([कखगघ])\)?)[\s.)\-:]+(.+)$/i;
-  const questionPattern = /^(\d{1,3})[.)\-:]\s*(.+)$/;
+  let answerKeySection = false;
+  const questionPattern = /^(\d{1,3})\s*[.)\-:]\s*(.+)$/u;
+  const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:])\s*/gu;
+  const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCD]\b/gi;
   for (const line of lines) {
+    if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } continue; }
+    if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) continue;
     const question = line.match(questionPattern);
-    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: question[2], optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }; continue; }
+    const content = question ? question[2] : line;
+    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }; }
     if (!current) continue;
-    const option = line.match(optionPattern);
-    if (option) { const key = ({ A: 'optionA', B: 'optionB', C: 'optionC', D: 'optionD', क: 'optionA', ख: 'optionB', ग: 'optionC', घ: 'optionD' } as any)[String(option[1] || option[2]).toUpperCase()]; if (key) current[key] = option[3].trim(); continue; }
-    if (!/^\d+\s*(?:\.|\)|-|:)/.test(line) && !/^(?:answer|उत्तर|निर्देश|instructions?)/i.test(line)) current.title = `${current.title} ${line}`.trim();
+    const markers = [...content.matchAll(optionPattern)];
+    if (markers.length) {
+      const prefix = content.slice(0, markers[0].index || 0).trim();
+      if (prefix) appendQuestionText(current, prefix);
+      markers.forEach((marker, index) => {
+        const raw = String(marker[1] || marker[2] || marker[3] || marker[4]).toUpperCase();
+        const key = ({ A: 'optionA', B: 'optionB', C: 'optionC', D: 'optionD', क: 'optionA', ख: 'optionB', ग: 'optionC', घ: 'optionD' } as any)[raw];
+        if (!key) return;
+        const start = (marker.index || 0) + marker[0].length;
+        const end = index + 1 < markers.length ? (markers[index + 1].index || content.length) : content.length;
+        const value = content.slice(start, end).trim();
+        current[key] = `${current[key] || ''} ${value}`.trim();
+      });
+      continue;
+    }
+    if (!/^(?:निर्देश|instructions?|section|खंड)/i.test(line)) {
+      const activeOption = ['optionD', 'optionC', 'optionB', 'optionA'].find((key) => current[key]);
+      if (activeOption && current.title) current[activeOption] = `${current[activeOption]} ${content}`.trim();
+      else appendQuestionText(current, content);
+    }
   }
   if (current) rows.push(current);
-  const questions = rows.filter((row) => row.title && Object.values({ A: row.optionA, B: row.optionB, C: row.optionC, D: row.optionD }).some(Boolean)).slice(0, 200);
-  return { questions, extractedTextLength: String(parsed.text || '').length, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
+  const questions = rows.filter((row) => row.title).slice(0, 200);
+  const optionCount = questions.reduce((sum, row) => sum + ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length, 0);
+  const incomplete = questions.filter((row) => ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !row[key])).map((row) => row.questionNumber);
+  const numbers = questions.map((row) => Number(row.questionNumber));
+  const duplicates = numbers.filter((number, index) => numbers.indexOf(number) !== index);
+  const warnings = [...new Set([...incomplete.map((number) => `Question ${number} is missing one or more options.`), ...duplicates.map((number) => `Question ${number} is duplicated.`)])];
+  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: 0, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
 }
+function appendQuestionText(question: any, value: string) { question.title = `${question.title || ''} ${value}`.normalize('NFC').replace(/\s+/g, ' ').trim(); }
 
 function paperVisibleFilter(req: Request) { return { status: 'PUBLISHED', board: boardFor(req) }; }
 function serializePaper(paper: any) {
@@ -427,7 +459,9 @@ function assertPublishable(data: any, questionPaperKey?: string | null, answerKe
   if (!answerKeyKey) throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
   const configuredMarks = questions.reduce((sum, question) => sum + Number(question.maximumMarks || 0), 0);
   if (questions.length !== 50 || Math.abs(configuredMarks - data.maximumMarks) > 0.001 || questions.some((q) => !['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()))) throw new Error('A 50-question MCQ examination requires reviewed A–D answers and question marks matching the maximum marks before publishing.');
-  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode) && (!questionPaperKey || data.examinationMode === 'ONLINE_MCQ') && questions.some((q) => !cleanText(q.title, 500) || !cleanText(q.optionA, 1000) || !cleanText(q.optionB, 1000) || !cleanText(q.optionC, 1000) || !cleanText(q.optionD, 1000))) throw new Error('Structured MCQ publication requires question text and all four options for every question.');
+  const numbers = questions.map((question) => Number(question.questionNumber));
+  if (numbers.some((number, index) => number !== index + 1) || new Set(numbers).size !== numbers.length) throw new Error('MCQ questions must be numbered uniquely and sequentially from 1 to 50.');
+  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode) && questions.some((q) => !cleanText(q.title, 500) || !cleanText(q.optionA, 1000) || !cleanText(q.optionB, 1000) || !cleanText(q.optionC, 1000) || !cleanText(q.optionD, 1000))) throw new Error('Structured MCQ publication requires question text and all four options for every question.');
   if (data.examinationMode === 'WRITTEN_MCQ') requireStorageConfig();
 }
 router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); if (data.status !== 'DRAFT') throw new Error('Create papers as drafts, then upload and publish them.'); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); const questions = Array.isArray(req.body.questions) ? req.body.questions : []; const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); const paper = await prisma.$transaction(async (tx) => { const created = await tx.boardExamPaper.create({ data: { ...data, board, createdBy: userId(req) } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: created.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); return tx.boardExamPaper.findUniqueOrThrow({ where: { id: created.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
