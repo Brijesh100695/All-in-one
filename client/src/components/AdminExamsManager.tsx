@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { api, notifyPlanCatalogUpdated } from '../api';
 import { SubscriptionPlan } from '../types';
+import { AdminUpBoardManager } from './AdminUpBoardManager';
 
 export interface AdminExamsManagerProps {
   selectedExamId?: string;
@@ -660,6 +661,9 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
     );
   }
 
+  const isBoardPortal = ['up-board-class-10', 'cbse-class-10'].includes(selectedExam?.slug || '');
+  const boardPortalPath = isBoardPortal ? `/${selectedExam?.slug}` : `/exams/${selectedExam?.slug}`;
+
   return (
     <div className="space-y-6">
       {msg && (
@@ -825,14 +829,14 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
                       <span>{selectedExam.shortName} Portal Configuration & Publishing</span>
                     </h3>
                     <p className="text-[11px] text-slate-500">
-                      ID: <span className="font-mono">{selectedExam.id}</span> • Slug: <span className="font-mono text-emerald-700">/exams/{selectedExam.slug}</span>
+                      ID: <span className="font-mono">{selectedExam.id}</span> • Slug: <span className="font-mono text-emerald-700">{boardPortalPath}</span>
                     </p>
                   </div>
                   
                   {/* Action Buttons: View Live Portal, Toggle Publish, Save Changes */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <a
-                      href={`#/exams/${selectedExam.slug}`}
+                      href={`#${boardPortalPath}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
@@ -958,8 +962,8 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
                     >
                       <option value="FREE">FREE (All Students)</option>
-                      <option value="PAID">PAID (Requires Active Subscription)</option>
-                      <option value="PREMIUM">PREMIUM (VIP Access Only)</option>
+                      <option value="PAID" disabled={isBoardPortal}>PAID (Requires Active Subscription)</option>
+                      <option value="PREMIUM" disabled={isBoardPortal}>PREMIUM (VIP Access Only)</option>
                       <option value="COMING_SOON">COMING_SOON</option>
                       <option value="DISABLED">DISABLED</option>
                     </select>
@@ -975,11 +979,13 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
                       <span>Mark Portal as "Coming Soon" badge</span>
                     </label>
                   </div>
+                  {isBoardPortal && <p className="sm:col-span-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-[11px] text-blue-800">Written-paper access is configured per paper. The shared CBT plan manager cannot safely assign handwritten papers, so this portal remains free until a board-specific entitlement workflow is available.</p>}
                 </div>
               </div>
 
+              {isBoardPortal && <AdminUpBoardManager initialPortal={selectedExam.slug as 'up-board-class-10' | 'cbse-class-10'} />}
               {/* Dynamic Pricing & Plan Manager for Selected Exam (Student Modal CMS) */}
-              <div className="p-5 rounded-xl bg-white border border-slate-200 space-y-4">
+              <div className={`${isBoardPortal ? 'hidden ' : ''}p-5 rounded-xl bg-white border border-slate-200 space-y-4`}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -1037,7 +1043,7 @@ export const AdminExamsManager: React.FC<AdminExamsManagerProps> = ({
               </div>
 
               {/* Tests List for Selected Exam (Mock Test Publishing & Live Activation System) */}
-              <div className="p-5 rounded-xl bg-white border border-slate-200 space-y-4">
+              <div className={`${isBoardPortal ? 'hidden ' : ''}p-5 rounded-xl bg-white border border-slate-200 space-y-4`}>
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3 flex-wrap gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-tn-navy flex items-center gap-2">

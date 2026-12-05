@@ -35,7 +35,9 @@ export type NavTab =
   | 'control-center'
   | 'select-exam'
   | 'test'
-  | 'up-board';
+  | 'up-board'
+  | 'cbse-board'
+  | 'board-exams';
 
 interface HeaderProps {
   activeTab: NavTab;

@@ -24,6 +24,7 @@ import { SelectExamPage } from './components/SelectExamPage';
 import { ExamPortalView } from './components/ExamPortalView';
 import { StudentLiveTests } from './components/StudentLiveTests';
 import { UpBoardWrittenPortal } from './components/UpBoardWrittenPortal';
+import { BoardExamsPage } from './components/BoardExamsPage';
 import { User, UserRole } from './types';
 import { api, getStoredToken } from './api';
 import { trackEvent, trackPageView } from './analytics';
@@ -42,6 +43,8 @@ const getInitialTab = (): NavTab => {
     if (hash.includes('up-board-class-10') || path.startsWith('/up-board-class-10')) {
       return 'up-board';
     }
+    if (hash.includes('cbse-class-10') || path.startsWith('/cbse-class-10')) return 'cbse-board';
+    if (hash.includes('board-exams') || path.startsWith('/board-exams')) return 'board-exams';
     if (hash.includes('select-exam') || path.includes('select-exam')) {
       return 'select-exam';
     }
@@ -126,6 +129,9 @@ export const App: React.FC = () => {
     // available in the same full-screen form for genuinely new students.
     openLoginForExam(target);
   };
+  const openBoardExams = () => { setActiveTab('board-exams'); window.location.hash = '/board-exams'; };
+  const openBoardPortal = (portal: string) => { setSelectedExamSlug(portal); setActiveTab(portal === 'cbse-class-10' ? 'cbse-board' : 'up-board'); window.location.hash = `/${portal}`; };
+  const openBoardAuth = (board: { assignment: 'UP_BOARD_CLASS_10' | 'CBSE_CLASS_10'; portal: string }) => { localStorage.setItem('pending_board_assignment', board.assignment); localStorage.setItem('pending_target_exam', board.portal); localStorage.setItem('pending_portal_slug', board.portal); setSelectedExamSlug(board.portal); openAuthPage('register'); };
 
   useEffect(() => {
     localStorage.setItem('student_sidebar_collapsed', String(studentSidebarCollapsed));
@@ -134,12 +140,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     const isPrivate = Boolean(currentUser) || activeTab === 'control-center' || activeTab === 'admin' || activeTab === 'test' || activeTab === 'select-exam';
     const isAuth = isAuthModalOpen;
-    const isUpBoardLanding = activeTab === 'up-board' && !currentUser;
+    const isUpBoardLanding = ['up-board', 'cbse-board', 'board-exams'].includes(activeTab) && !currentUser;
     updateSpaSeo({
       title: isAuth ? 'Sign in or Register | All in One CBT Station' : isUpBoardLanding ? 'UP Board Class 10 Written Mock Tests | All in One CBT Station' : 'All in One CBT Station | Free Online Mock Tests, PYQs & CBT Exam Practice',
       description: isAuth
         ? 'Access your All in One CBT Station preparation workspace.'
-        : isUpBoardLanding ? 'Practice UP Board Class 10 written papers, submit handwritten answer sheets, and receive manual copy checking.' : 'Prepare for competitive examinations with CBT mock tests, previous year questions and exam-focused practice.',
+        : isUpBoardLanding ? 'Practice Class 10 board written papers, submit handwritten answer sheets, and receive manual copy checking.' : 'Prepare for competitive examinations with CBT mock tests, previous year questions and exam-focused practice.',
       noindex: isPrivate || isAuth,
     });
     trackPageView(`${window.location.pathname}${window.location.hash}`);
@@ -164,6 +170,12 @@ export const App: React.FC = () => {
       if (hash.startsWith('#/up-board-class-10') || path.startsWith('/up-board-class-10')) {
         setIsAuthModalOpen(false);
         setActiveTab('up-board');
+      } else if (hash.startsWith('#/cbse-class-10') || path.startsWith('/cbse-class-10')) {
+        setIsAuthModalOpen(false);
+        setActiveTab('cbse-board');
+      } else if (hash.startsWith('#/board-exams') || path.startsWith('/board-exams')) {
+        setIsAuthModalOpen(false);
+        setActiveTab('board-exams');
       } else if (isLoginRoute) {
         setAuthModalMode('login');
         setIsAuthModalOpen(true);
@@ -270,6 +282,8 @@ export const App: React.FC = () => {
             setActiveTab('up-board');
             return;
           }
+          if (hash.startsWith('#/cbse-class-10') || path.startsWith('/cbse-class-10')) { setActiveTab('cbse-board'); return; }
+          if (hash.startsWith('#/board-exams') || path.startsWith('/board-exams')) { setActiveTab('board-exams'); return; }
 
           // Check for Cashfree Return URL query params
           const searchParams = new URLSearchParams(window.location.search);
@@ -307,8 +321,10 @@ export const App: React.FC = () => {
           if (res.user.role === 'STUDENT' && !res.user.targetExamId) {
             setActiveTab('select-exam');
             window.location.hash = '/select-exam';
-          } else if (res.user?.targetExamId?.toLowerCase() === 'up-board-class-10') {
+          } else if (res.user?.boardAssignment === 'UP_BOARD_CLASS_10') {
             setActiveTab('up-board');
+          } else if (res.user?.boardAssignment === 'CBSE_CLASS_10') {
+            setActiveTab('cbse-board');
           } else if (res.user?.targetExamId?.toLowerCase().includes('super-tet')) {
             setActiveTab('super-tet');
           } else if (res.user?.targetExamId?.toLowerCase().includes('uptet')) {
@@ -408,12 +424,11 @@ export const App: React.FC = () => {
       setActiveTab('select-exam');
       window.location.hash = '/select-exam';
       showToast(`Welcome to All in One, ${user.name}! Please choose your target examination.`);
-    } else if (pendingPortal === 'up-board-class-10') {
+    } else if (pendingPortal === 'up-board-class-10' || pendingPortal === 'cbse-class-10') {
       clearPortalIntent();
-      setSelectedExamSlug('up-board-class-10');
-      setActiveTab('up-board');
-      window.location.hash = '/up-board-class-10';
-      showToast(`Welcome back, ${user.name}!`);
+      const assignedPortal = user.boardAssignment === 'UP_BOARD_CLASS_10' ? 'up-board-class-10' : user.boardAssignment === 'CBSE_CLASS_10' ? 'cbse-class-10' : null;
+      if (!assignedPortal) { setActiveTab('board-exams'); window.location.hash = '/board-exams'; showToast('Please confirm your board before entering Board Exams.'); }
+      else { openBoardPortal(assignedPortal); showToast(assignedPortal === pendingPortal ? `Welcome back, ${user.name}!` : `Your account is registered with ${assignedPortal === 'up-board-class-10' ? 'UP Board Class 10' : 'CBSE Board Class 10'}.`); }
     } else if (pendingPortal) {
       clearPortalIntent();
       setSelectedExamSlug(pendingPortal);
@@ -422,6 +437,7 @@ export const App: React.FC = () => {
       showToast(`Welcome back, ${user.name}!`);
     } else {
       showToast(`Welcome back, ${user.name}!`);
+      if (user.boardAssignment) { openBoardPortal(user.boardAssignment === 'UP_BOARD_CLASS_10' ? 'up-board-class-10' : 'cbse-class-10'); return; }
       const target = user.targetExamId?.toLowerCase();
       setActiveTab(target === 'up-board-class-10' ? 'up-board' : target?.includes('super-tet') ? 'super-tet' : target?.includes('uptet') ? 'uptet' : 'dashboard');
       window.location.hash = target === 'up-board-class-10' ? '/up-board-class-10' : '/dashboard';
@@ -854,6 +870,8 @@ export const App: React.FC = () => {
                 onLogin={openUpBoardPortal}
               />
             )}
+            {activeTab === 'cbse-board' && <UpBoardWrittenPortal portal="cbse-class-10" publicOnly={!currentUser} onLogin={() => openLoginForExam('cbse-class-10')} />}
+            {activeTab === 'board-exams' && <BoardExamsPage currentUser={currentUser} onAuthenticate={openBoardAuth} onOpenPortal={openBoardPortal} />}
 
             {(activeTab === 'admin' || activeTab === 'control-center') && (
               <AdminRoute
@@ -885,7 +903,7 @@ export const App: React.FC = () => {
             {activeTab === 'landing' && (
               <LandingPage
                 onOpenExamPortal={openExamPortal}
-                onOpenUpBoard={openUpBoardPortal}
+                onOpenUpBoard={openBoardExams}
                 onStartPractising={() => setActiveTab('mock-tests')}
                 onExplorePYQ={() => setActiveTab('pyq-papers')}
                 onOpenPricing={() => {

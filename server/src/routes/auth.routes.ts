@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
+import { BoardAssignment } from '@prisma/client';
 import { prisma } from '../prisma';
-import { generateToken, authenticate, AuthUser } from '../middleware/auth';
+import { generateToken, authenticate, requireRole, AuthUser } from '../middleware/auth';
 import { login } from '../controllers/auth.controller';
 
 const router = Router();
@@ -43,7 +44,14 @@ async function generateUniqueStudentId(): Promise<string> {
 // ----------------------------------------------------------------------------
 router.post('/register', async (req: Request, res: Response) => {
   try {
-    const { name, email, password, confirmPassword, targetExamId, referralCode: inputRefCode } = req.body;
+    const { name, email, password, confirmPassword, targetExamId, boardAssignment, referralCode: inputRefCode } = req.body;
+    const requestedBoard = boardAssignment === 'UP_BOARD_CLASS_10' || boardAssignment === 'CBSE_CLASS_10' ? boardAssignment as BoardAssignment : null;
+    if (targetExamId === 'up-board-class-10' || targetExamId === 'cbse-class-10') {
+      if (!requestedBoard || (targetExamId === 'up-board-class-10' && requestedBoard !== 'UP_BOARD_CLASS_10') || (targetExamId === 'cbse-class-10' && requestedBoard !== 'CBSE_CLASS_10')) {
+        res.status(400).json({ error: 'A confirmed board selection is required for Board Exams registration.' });
+        return;
+      }
+    }
 
     // Field existence validation
     if (!name || typeof name !== 'string' || !name.trim()) {
@@ -113,6 +121,8 @@ router.post('/register', async (req: Request, res: Response) => {
         role: 'STUDENT',
         studentId,
         targetExamId: targetExamId.trim(),
+        boardAssignment: requestedBoard,
+        boardAssignedAt: requestedBoard ? authenticatedAt : null,
         referralCode: myReferralCode,
         referredById: referrer ? referrer.id : null,
         referralCredits: 1, // Welcome bonus: 1 free test credit
@@ -160,6 +170,7 @@ router.post('/register', async (req: Request, res: Response) => {
       role: 'STUDENT',
       studentId: user.studentId || undefined,
       targetExamId: user.targetExamId || undefined,
+      boardAssignment: user.boardAssignment || undefined,
       referralCode: user.referralCode || undefined,
       referralCredits: user.referralCredits || 0,
     };
@@ -415,6 +426,10 @@ router.post('/select-target-exam', authenticate, async (req: Request, res: Respo
     }
 
     const cleanExam = targetExamId.trim().toLowerCase();
+    if (cleanExam === 'up-board-class-10' || cleanExam === 'cbse-class-10') {
+      res.status(400).json({ error: 'Select and confirm a board from the Board Exams page.' });
+      return;
+    }
 
     // Verify user exists and is a student
     const currentUser = await prisma.user.findUnique({
@@ -461,6 +476,44 @@ router.post('/select-target-exam', authenticate, async (req: Request, res: Respo
     console.error('Select target exam error:', error);
     res.status(500).json({ error: 'Failed to record target examination.' });
   }
+});
+
+// One-time Board Exams enrollment. The database assignment is immutable from
+// student endpoints; every board router re-checks it on every request.
+router.post('/board-enrollment', authenticate, async (req: Request, res: Response) => {
+  const board = req.body?.boardAssignment;
+  const portal = board === 'UP_BOARD_CLASS_10' ? 'up-board-class-10' : board === 'CBSE_CLASS_10' ? 'cbse-class-10' : null;
+  if (!portal || req.body?.confirmed !== true) return void res.status(400).json({ error: 'Confirm a valid board selection to continue.' });
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+  if (!user || user.role !== 'STUDENT') return void res.status(403).json({ error: 'Only student accounts can enroll in a board portal.' });
+  if (user.boardAssignment && user.boardAssignment !== board) return void res.status(403).json({ error: `Your account is registered with ${user.boardAssignment === 'UP_BOARD_CLASS_10' ? 'UP Board Class 10' : 'CBSE Board Class 10'}. Please continue to your assigned board.`, assignedBoard: user.boardAssignment });
+  const now = new Date();
+  const updated = user.boardAssignment ? user : await prisma.$transaction(async (tx) => {
+    const next = await tx.user.update({ where: { id: user.id }, data: { boardAssignment: board, boardAssignedAt: now } });
+    await tx.boardAssignmentAudit.create({ data: { userId: user.id, assignedBoard: board, reason: 'Student-confirmed initial board enrollment' } });
+    return next;
+  });
+  const payload: AuthUser = { id: updated.id, userId: updated.id, email: updated.email, name: updated.name, role: updated.role as AuthUser['role'], studentId: updated.studentId || undefined, targetExamId: updated.targetExamId || undefined, boardAssignment: updated.boardAssignment || undefined };
+  res.json({ user: payload, token: generateToken(payload), boardAssignment: updated.boardAssignment, portal });
+});
+
+// Exceptional corrections are administrator-only, explicitly confirmed, and
+// permanently auditable. Students have no corresponding update endpoint.
+router.patch('/admin/board-assignment/:userId', authenticate, requireRole(['ADMIN']), async (req: Request, res: Response) => {
+  const board = req.body?.boardAssignment;
+  const reason = String(req.body?.reason || '').trim().slice(0, 1000);
+  if (!['UP_BOARD_CLASS_10', 'CBSE_CLASS_10'].includes(board) || req.body?.confirmation !== 'CONFIRM_BOARD_CHANGE' || !reason) {
+    return void res.status(400).json({ error: 'Board, written reason, and explicit CONFIRM_BOARD_CHANGE confirmation are required.' });
+  }
+  const student = await prisma.user.findUnique({ where: { id: req.params.userId } });
+  if (!student || student.role !== 'STUDENT') return void res.status(404).json({ error: 'Student account not found.' });
+  if (student.boardAssignment === board) return void res.status(409).json({ error: 'The student is already assigned to this board.' });
+  const updated = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.update({ where: { id: student.id }, data: { boardAssignment: board, boardAssignedAt: new Date() } });
+    await tx.boardAssignmentAudit.create({ data: { userId: student.id, previousBoard: student.boardAssignment, assignedBoard: board, changedById: req.user!.id, reason } });
+    return user;
+  });
+  res.json({ user: { id: updated.id, email: updated.email, boardAssignment: updated.boardAssignment } });
 });
 
 // ----------------------------------------------------------------------------
@@ -531,6 +584,11 @@ router.post('/admin-login', async (req: Request, res: Response) => {
 router.put('/target-exam', authenticate, async (req: Request, res: Response) => {
   try {
     const { targetExamId } = req.body;
+
+    if (['up-board-class-10', 'cbse-class-10'].includes(String(targetExamId || '').trim().toLowerCase())) {
+      res.status(400).json({ error: 'Board enrollment cannot be changed from profile settings.' });
+      return;
+    }
 
     if (!targetExamId || typeof targetExamId !== 'string' || !targetExamId.trim()) {
       res.status(400).json({ error: 'A valid Target Examination must be specified.' });
@@ -613,6 +671,8 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
         targetExamId: true,
         examSelectedAt: true,
         authProvider: true,
+        boardAssignment: true,
+        boardAssignedAt: true,
         referralCode: true,
         referralCredits: true,
         lastLoginAt: true,
@@ -634,6 +694,7 @@ router.get('/me', authenticate, async (req: Request, res: Response) => {
       role: user.role,
       studentId: user.studentId || undefined,
       targetExamId: user.targetExamId || undefined,
+      boardAssignment: user.boardAssignment || undefined,
     });
 
     res.json({ user, token: freshToken });

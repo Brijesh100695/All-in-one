@@ -15,6 +15,14 @@ enum Role {
   ADMIN
 }
 
+// A student may be enrolled in exactly one Class 10 board portal. This is
+// deliberately separate from targetExamId, which remains a changeable
+// competitive-exam preference.
+enum BoardAssignment {
+  UP_BOARD_CLASS_10
+  CBSE_CLASS_10
+}
+
 model User {
   id              String        @id @default(cuid())
   email           String        @unique
@@ -30,6 +38,8 @@ model User {
   referralCode    String?       @unique
   referredById    String?
   referralCredits Int           @default(0)
+  boardAssignment BoardAssignment?
+  boardAssignedAt DateTime?
   lastLoginAt     DateTime?
   lastSeenAt      DateTime?
   createdAt       DateTime      @default(now())
@@ -51,6 +61,8 @@ model User {
   boardExamAttempts BoardExamAttempt[]
   boardEvaluations  BoardEvaluation[] @relation("BoardEvaluator")
   boardAnnotations  BoardAnnotation[] @relation("BoardAnnotator")
+  boardAssignmentAudits BoardAssignmentAudit[] @relation("BoardAssignmentSubject")
+  boardAssignmentChanges BoardAssignmentAudit[] @relation("BoardAssignmentActor")
 }
 
 model ExamCategory {
@@ -450,7 +462,8 @@ model SubscriptionPlan {
 
 model BoardSubject {
   id                   String           @id @default(cuid())
-  code                 String           @unique
+  board                BoardAssignment  @default(UP_BOARD_CLASS_10)
+  code                 String
   name                 String
   nameHindi            String?
   isEnabled            Boolean          @default(true)
@@ -461,14 +474,16 @@ model BoardSubject {
   updatedAt            DateTime         @updatedAt
   papers               BoardExamPaper[]
 
-  @@index([isEnabled, displayOrder])
+  @@unique([board, code])
+  @@index([board, isEnabled, displayOrder])
 }
 
 model BoardExamPaper {
   id                   String             @id @default(cuid())
+  board                BoardAssignment    @default(UP_BOARD_CLASS_10)
   subjectId            String
   title                String
-  paperCode            String             @unique
+  paperCode            String
   examinationYear      Int                @default(2027)
   paperType            String             @default("MODEL_PAPER") // MODEL_PAPER, PREVIOUS_YEAR, FULL_SYLLABUS, CHAPTER_WISE, SCHEDULED
   chapter              String?
@@ -497,8 +512,26 @@ model BoardExamPaper {
   questions            BoardExamQuestion[]
   attempts             BoardExamAttempt[]
 
-  @@index([subjectId, status, paperType])
-  @@index([scheduledStartAt])
+  @@unique([board, paperCode])
+  @@index([board, subjectId, status, paperType])
+  @@index([board, scheduledStartAt])
+}
+
+// Administrative corrections are exceptional, explicit, and retained as an
+// audit trail. Student-facing endpoints never update boardAssignment.
+model BoardAssignmentAudit {
+  id             String          @id @default(cuid())
+  userId         String
+  previousBoard  BoardAssignment?
+  assignedBoard  BoardAssignment
+  changedById    String?
+  reason         String
+  createdAt      DateTime        @default(now())
+
+  user           User            @relation("BoardAssignmentSubject", fields: [userId], references: [id], onDelete: Cascade)
+  changedBy      User?           @relation("BoardAssignmentActor", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
 }
 
 model BoardExamQuestion {

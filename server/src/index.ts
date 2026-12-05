@@ -72,6 +72,7 @@ app.use('/api/live-tests', liveTestRoutes);
 app.use('/api/ssc-cgl', sscCglRoutes);
 // Dedicated written-practice module. It is intentionally isolated from CBT APIs.
 app.use('/api/up-board-class-10', boardRoutes);
+app.use('/api/cbse-class-10', boardRoutes);
 
 // 404 Handler
 app.use((_req: Request, res: Response) => {
