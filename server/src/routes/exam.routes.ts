@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from '../prisma';
-import { ensureBoardPortalRegistry } from '../board-portal';
+import { ensureBoardPortalRegistry, UP_BOARD_PORTAL_SLUG } from '../board-portal';
 
 const router = Router();
 
@@ -35,6 +35,14 @@ router.get('/categories', async (_req: Request, res: Response) => {
 router.get('/directory', async (req: Request, res: Response) => {
   try {
     await ensureBoardPortalRegistry();
+    // Recover only a stale UP registry row after an administrator has actually
+    // published a board paper. Explicit DISABLED/COMING_SOON settings stay
+    // hidden and are never changed by this read path.
+    const upPortal = await prisma.exam.findUnique({ where: { slug: UP_BOARD_PORTAL_SLUG }, select: { id: true, status: true, isComingSoon: true, accessMode: true } });
+    if (upPortal && upPortal.status !== 'ACTIVE' && !upPortal.isComingSoon && upPortal.accessMode !== 'DISABLED') {
+      const publishedUpPaper = await prisma.boardExamPaper.count({ where: { board: 'UP_BOARD_CLASS_10', status: 'PUBLISHED' } });
+      if (publishedUpPaper > 0) await prisma.exam.update({ where: { id: upPortal.id }, data: { status: 'ACTIVE' } });
+    }
     const { category, search } = req.query;
 
     const whereClause: any = {
