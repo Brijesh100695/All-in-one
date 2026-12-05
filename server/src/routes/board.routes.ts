@@ -49,14 +49,16 @@ export function parseMcqQuestionsText(rawText: string) {
   const rows: any[] = [];
   let current: any = null;
   let answerKeySection = false;
-  const questionPattern = /^(\d{1,3})\s*[.)\-:]\s*(.+)$/u;
+  const questionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:]\s*|\s+)(.*)$/u;
+  const standaloneQuestionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*$/u;
   const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:])\s*/gu;
   const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCD]\b/gi;
   for (const line of lines) {
     if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } continue; }
     if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) continue;
-    const question = line.match(questionPattern);
-    const content = question ? question[2] : line;
+    const standaloneQuestion = line.match(standaloneQuestionPattern);
+    const question = standaloneQuestion || line.match(questionPattern);
+    const content = standaloneQuestion ? '' : question ? question[2] : line;
     if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }; }
     if (!current) continue;
     const markers = [...content.matchAll(optionPattern)];

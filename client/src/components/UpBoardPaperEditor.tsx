@@ -374,6 +374,13 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       setNotice(`Answer key extracted: ${result.statistics?.answersExtracted || 0} · mapped to questions: ${mapped} · missing: ${missing.length} · duplicates/invalid: ${(result.warnings || []).length}. Review mappings, then Save All Questions.`);
     } catch (cause: any) { setError(cause.message || 'Answer-key extraction failed.'); } finally { setBusy(false); }
   };
+  useEffect(() => {
+    if (!paper?.questionPaperAvailable || !mcqMode) return;
+    const hasStructuredContent = form.questions.some((question: any) => String(question.title || '').trim()
+      || ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => String(question[key] || '').trim()));
+    if (hasStructuredContent || busy) return;
+    void importQuestionsFromPdf(undefined, paper);
+  }, [paper?.id, paper?.questionPaperAvailable, mcqMode]);
   const updateQuestion = (index: number, key: string, value: any) => set('questions', form.questions.map((question: any, row: number) => row === index ? { ...question, [key]: value } : question));
   const addQuestion = () => set('questions', [...form.questions, { questionNumber: String(form.questions.length + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }]);
   const deleteQuestion = (index: number) => set('questions', form.questions.filter((_: any, row: number) => row !== index).map((question: any, row: number) => ({ ...question, questionNumber: String(row + 1) })));

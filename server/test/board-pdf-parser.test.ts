@@ -29,3 +29,10 @@ assert.equal(answerKey.warnings.length, 0);
 const hindiKey = parseAnswerKeyText('Q1 – ख  Q2: ग  प्रश्न 3 - घ  4. A');
 assert.deepEqual(hindiKey.answers.map((answer) => answer.correctOption), ['B', 'C', 'D', 'A']);
 console.log('answer-key parser regression checks passed');
+
+const standaloneNumbers = parseMcqQuestionsText(`1\nपहला प्रश्न? (A) एक (B) दो (C) तीन (D) चार\n2\nदूसरा प्रश्न? A. लाल B. नीला C. हरा D. काला`);
+assert.equal(standaloneNumbers.statistics.questionsImported, 2);
+assert.equal(standaloneNumbers.statistics.optionsImported, 8);
+assert.equal(standaloneNumbers.questions[0].title, 'पहला प्रश्न?');
+assert.equal(standaloneNumbers.questions[1].optionD, 'काला');
+console.log('standalone question-number regression checks passed');
