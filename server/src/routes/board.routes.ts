@@ -298,6 +298,7 @@ function validatePaper(payload: any, board?: string) {
   const negativeMarks = Math.max(0, Number(payload.negativeMarks || 0));
   if (!['WRITTEN', 'WRITTEN_MCQ'].includes(examinationMode) || !Number.isFinite(negativeMarks)) throw new Error('Invalid examination mode or negative-marking value.');
   if (!Number.isFinite(readingTimeMinutes)) throw new Error('Reading time must be zero or a positive number of minutes.');
+  if (!Number.isFinite(finalUploadWindowSeconds) || finalUploadWindowSeconds <= 0 || finalUploadWindowSeconds > durationMinutes * 60) throw new Error('Final PDF upload window must be positive and no longer than the examination duration.');
   if (scheduledStartAt && submissionDeadlineAt && submissionDeadlineAt <= scheduledStartAt) throw new Error('Submission deadline must be after the examination start.');
   if (board === 'UP_BOARD_CLASS_10' && examinationMode === 'WRITTEN_MCQ' && scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled UP Board MCQ examination.');
   if (board === 'UP_BOARD_CLASS_10' && examinationMode === 'WRITTEN_MCQ' && submissionDeadlineAt && !scheduledStartAt) throw new Error('Examination start time is required when a UP Board MCQ deadline is set.');
