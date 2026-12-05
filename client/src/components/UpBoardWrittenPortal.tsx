@@ -23,7 +23,12 @@ export function UpBoardWrittenPortal({ publicOnly = false, onLogin, portal = 'up
     ? <OnlineMcqSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />
     : <WrittenSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />;
   const visiblePapers = publicOnly ? data?.papers || [] : filter ? papers.filter((paper) => paper.paperType === filter) : papers;
-  const livePapers = portal === 'up-board-class-10' ? papers.filter((paper) => paper.status === 'PUBLISHED' && paper.scheduledStartAt) : [];
+  // `/papers` is already restricted by the backend to published papers. The
+  // student response deliberately replaces the publication status with the
+  // server-authoritative runtime status (UPCOMING/LIVE/COMPLETED), so checking
+  // for the literal string `PUBLISHED` here incorrectly hid every scheduled
+  // examination from the Live Exams card.
+  const livePapers = portal === 'up-board-class-10' ? papers.filter((paper) => Boolean(paper.scheduledStartAt)) : [];
   return <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
     <section className="bg-[#111B35] px-5 py-12 text-white sm:px-10"><div className="mx-auto max-w-6xl"><p className="text-sm font-semibold text-blue-200">ALL IN ONE CBT STATION · WRITTEN PRACTICE</p><h1 className="mt-2 text-3xl font-bold sm:text-4xl">{data?.portal?.title || 'UP Board Class 10 — Board Exam 2027'}</h1><p className="mt-3 max-w-3xl text-slate-300">{data?.portal?.headline || data?.portal?.description || 'Solve on paper, upload your handwritten answer sheet, and receive manual copy checking.'}</p>{data?.portal?.officialNotice && <p className="mt-3 max-w-3xl text-sm text-blue-100">{data.portal.officialNotice}</p>}<div className="mt-6 flex flex-wrap gap-2">{(data?.subjects || []).map((s: any) => <span key={s.id} className="rounded-full bg-white/10 px-3 py-1 text-sm">{s.name}</span>)}</div></div></section>
     <main className="mx-auto max-w-6xl p-4 sm:p-8">{error && <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
