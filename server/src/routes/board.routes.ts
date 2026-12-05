@@ -475,7 +475,10 @@ function assertPublishable(data: any, questionPaperKey?: string | null, answerKe
   if (data.status !== 'PUBLISHED') return;
   if (!questionPaperKey && !['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode)) throw new Error('Upload and validate a question-paper PDF before publishing this written examination.');
   if (!['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode)) return;
-  if (!answerKeyKey) throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
+  // UP Board Carbon/Science papers may use the administrator-reviewed answer
+  // rows as the approved key. Other boards retain the existing private-PDF
+  // requirement. This is deliberately scoped by the UP paper-code namespace.
+  if (!answerKeyKey && !String(data.paperCode || '').toUpperCase().startsWith('UP-')) throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
   const configuredMarks = questions.reduce((sum, question) => sum + Number(question.maximumMarks || 0), 0);
   if (questions.length !== 50 || Math.abs(configuredMarks - data.maximumMarks) > 0.001 || questions.some((q) => !['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()))) throw new Error('A 50-question MCQ examination requires reviewed A–D answers and question marks matching the maximum marks before publishing.');
   const numbers = questions.map((question) => Number(question.questionNumber));

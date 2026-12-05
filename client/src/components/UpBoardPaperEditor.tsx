@@ -74,7 +74,9 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     ? paper?.questionPaperAvailable
     : kind === 'ANSWER_KEY' ? paper?.answerKeyAvailable : paper?.markingSchemeAvailable;
   const mcqMode = ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode);
-  const publishBlocked = mcqMode && !paper?.answerKeyAvailable;
+  const manualAnswerKeyComplete = form.questions.length === 50
+    && form.questions.every((question: any) => ['A', 'B', 'C', 'D'].includes(String(question.correctOption || '').toUpperCase()));
+  const publishBlocked = mcqMode && !manualAnswerKeyComplete;
 
   const select = (next: any, preserveQueuedFiles = false) => {
     setPaper(next);
@@ -143,8 +145,8 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
         throw new Error('Select a subject and enter the paper title and paper code.');
       }
       if (status === 'PUBLISHED' && !['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && !paper?.questionPaperAvailable) throw new Error('Upload the verified Question Paper PDF before publishing.');
-      if (status === 'PUBLISHED' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && (!paper?.answerKeyAvailable || form.questions.length !== 50 || form.questions.some((question: any) => !['A', 'B', 'C', 'D'].includes(String(question.correctOption || '').toUpperCase())))) {
-        throw new Error('MCQ publication requires the private Answer Key PDF and reviewed A–D answers for all 50 questions.');
+      if (status === 'PUBLISHED' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && !manualAnswerKeyComplete) {
+        throw new Error('MCQ publication requires reviewed A–D answers for all 50 questions. Uploading the private Answer Key PDF is optional for this UP Board paper.');
       }
       if (status === 'PUBLISHED' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode)) {
         const incomplete = form.questions.filter((question: any) => !String(question.title || '').trim() || ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !String(question[key] || '').trim())).map((question: any) => question.questionNumber);
@@ -300,7 +302,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     {submissions.length > 0 && <section className="rounded-xl border border-blue-100 bg-blue-50 p-3"><b className="text-sm">Copy checking queue</b>{submissions.map((submission) => <button key={submission.id} onClick={() => onOpenSubmission(submission.id)} className="ml-3 mt-2 rounded border bg-white px-3 py-1 text-xs font-bold text-blue-700">Check {submission.paper.title}</button>)}</section>}
     {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
     {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-    {publishBlocked && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Upload and verify the private Answer Key PDF before publishing this MCQ examination.</div>}
+    {publishBlocked && mcqMode && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Complete all 50 correct answers (A–D) in the editor before publishing. The private Answer Key PDF is optional for this UP Board paper.</div>}
     {(paper?.questionPaperAvailable || paper?.answerKeyAvailable) && <div>{importButton}</div>}
     <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
       <aside className="rounded-xl bg-white p-3 ring-1 ring-slate-200"><p className="mb-3 text-sm font-bold">Saved papers</p>{papers.length ? papers.map((item) => <button key={item.id} onClick={() => select(item)} className={`mb-2 w-full rounded-lg border p-3 text-left text-sm ${paper?.id === item.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}><b className="block">{item.title}</b><span className="block text-xs text-slate-500">{item.subject.name} · {item.paperCode}</span><span className="block pt-1 text-xs">{item.questionPaperAvailable ? 'PDF ready' : 'PDF required'} · {item.status}{portal === 'up-board-class-10' ? ` · ${item._count?.registrations || 0} registered` : ''} · Edit</span></button>) : <p className="p-2 text-sm text-slate-500">No papers yet.</p>}</aside>
