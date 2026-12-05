@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 
 type AssetKind = 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME';
@@ -48,6 +48,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [retryFiles, setRetryFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [queuedFiles, setQueuedFiles] = useState<Partial<Record<AssetKind, File>>>({});
+  const previousPortal = useRef(portal);
 
   useEffect(() => {
     if (!form.subjectId && subjects.length) setForm((old: any) => ({ ...old, subjectId: science?.id || subjects[0].id }));
@@ -72,7 +73,16 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       questions: Array.from({ length: 50 }, (_, index) => ({ questionNumber: String(index + 1), title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' })),
     }));
   }, [portal, paper, science?.id, form.title, form.paperCode]);
-  useEffect(() => { setPaper(null); setForm(blank(science?.id || subjects[0]?.id, portal !== 'up-board-class-10')); setRetryFiles({}); setQueuedFiles({}); setNotice(''); setError(''); }, [portal]);
+  useEffect(() => {
+    if (previousPortal.current === portal) return;
+    previousPortal.current = portal;
+    setPaper(null);
+    setForm(blank(science?.id || subjects[0]?.id, portal !== 'up-board-class-10'));
+    setRetryFiles({});
+    setQueuedFiles({});
+    setNotice('');
+    setError('');
+  }, [portal]);
 
   // The displayed values are IST local wall-clock values. Keep a live MCQ deadline
   // deterministic whenever an administrator selects a start time and duration.
