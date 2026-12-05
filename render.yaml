@@ -46,3 +46,24 @@ services:
         value: 15728640
       - key: BOARD_MAX_PAGES
         value: 40
+      - key: BOARD_FINALIZER_TOKEN
+        sync: false
+  # Finalizes the last validated PDF after a deadline even if the student
+  # closes the browser. Set BOARD_FINALIZER_TOKEN to the same secret as the
+  # web service before enabling this cron service.
+  - type: cron
+    name: all-in-one-board-finalizer
+    runtime: node
+    rootDir: server
+    plan: starter
+    region: singapore
+    schedule: '* * * * *'
+    buildCommand: yarn install --frozen-lockfile
+    startCommand: >-
+      curl -fsS -X POST "$PUBLIC_API_URL/api/up-board-class-10/internal/finalize-expired" -H "x-board-finalizer-token: $BOARD_FINALIZER_TOKEN"
+      && curl -fsS -X POST "$PUBLIC_API_URL/api/cbse-class-10/internal/finalize-expired" -H "x-board-finalizer-token: $BOARD_FINALIZER_TOKEN"
+    envVars:
+      - key: PUBLIC_API_URL
+        value: https://all-in-one-japb.onrender.com
+      - key: BOARD_FINALIZER_TOKEN
+        sync: false

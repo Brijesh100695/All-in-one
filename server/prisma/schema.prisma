@@ -498,6 +498,9 @@ model BoardExamPaper {
   scheduledStartAt     DateTime?
   submissionDeadlineAt DateTime?
   uploadGraceMinutes   Int                @default(30)
+    uploadWindowSeconds     Int             @default(120)
+    maximumPdfBytes         Int             @default(15728640)
+    maximumAnswerSheetPages Int             @default(40)
   accessType           String             @default("free") // free, premium
   status               String             @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
   sourceType           String             @default("INDEPENDENT_PRACTICE") // OFFICIAL_UPMSP, INDEPENDENT_PRACTICE
@@ -562,8 +565,12 @@ model BoardExamAttempt {
   userId               String
   startedAt            DateTime          @default(now())
   writingEndsAt        DateTime
+    uploadOpensAt       DateTime
+    examinationEndsAt   DateTime
   uploadDeadlineAt     DateTime
   submittedAt          DateTime?
+    autoFinalizedAt     DateTime?
+    finalizationReason  String?
   status               String            @default("IN_PROGRESS") // IN_PROGRESS, UPLOAD_PENDING, SUBMITTED, UNDER_EVALUATION, EVALUATION_COMPLETED, RESULT_PUBLISHED, RESUBMISSION_REQUIRED
   resubmissionAllowed  Boolean           @default(false)
   receiptCode          String?           @unique
@@ -578,6 +585,7 @@ model BoardExamAttempt {
   @@unique([paperId, userId])
   @@index([userId, status])
   @@index([paperId, status])
+  @@index([uploadDeadlineAt, submittedAt])
 }
 
 model BoardAnswerSheet {
