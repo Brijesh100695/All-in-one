@@ -500,6 +500,10 @@ model BoardExamPaper {
   allowPaperDownload   Boolean            @default(false)
   scheduledStartAt     DateTime?
   submissionDeadlineAt DateTime?
+  registrationOpenAt   DateTime?
+  registrationCloseAt  DateTime?
+  registrationRequired Boolean            @default(true)
+  entryClosedAt        DateTime?
   uploadGraceMinutes   Int                @default(30)
   finalUploadWindowSeconds Int              @default(120)
   negativeMarkingEnabled Boolean            @default(false)
