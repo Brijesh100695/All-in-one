@@ -1132,6 +1132,15 @@ export const api = {
     xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `PDF extraction failed (${xhr.status}).`)); } catch { reject(new Error('PDF extraction response was invalid.')); } };
     xhr.send(file);
   }),
+  extractBoardAnswerKey: (portal: string, id: string) => request<any>(`/${portal}/admin/papers/${id}/answer-key/extract`, { method: 'POST' }),
+  extractBoardAnswerKeyFromFile: (portal: string, id: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest(); xhr.open('POST', `${API_BASE}/${portal}/admin/papers/${id}/answer-key/extract-file`);
+    const token = getStoredToken(); if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`); xhr.setRequestHeader('Content-Type', 'application/pdf');
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.max(1, Math.round((event.loaded / event.total) * 100))); };
+    xhr.onerror = () => reject(new Error('Network answer-key extraction failed. Please retry the PDF.'));
+    xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `Answer-key extraction failed (${xhr.status}).`)); } catch { reject(new Error('Answer-key extraction response was invalid.')); } };
+    xhr.send(file);
+  }),
   getBoardPaperAssetUrl: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME') => request<any>(`/${portal}/admin/papers/${id}/assets/${kind}`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),

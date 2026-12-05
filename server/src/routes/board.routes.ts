@@ -148,6 +148,25 @@ export function parseMcqQuestionsText(rawText: string) {
   return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: 0, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
 }
 function appendQuestionText(question: any, value: string) { question.title = `${question.title || ''} ${value}`.normalize('NFC').replace(/\s+/g, ' ').trim(); }
+async function extractAnswerKey(buffer: Buffer) {
+  const parsed = await pdfParse(buffer);
+  return parseAnswerKeyText(String(parsed.text || ''));
+}
+export function parseAnswerKeyText(rawText: string) {
+  const text = String(rawText || '').normalize('NFC');
+  const answers = new Map<number, string>();
+  const duplicates: number[] = [];
+  const invalid: number[] = [];
+  const option = (value: string) => ({ A: 'A', B: 'B', C: 'C', D: 'D', क: 'A', ख: 'B', ग: 'C', घ: 'D' } as any)[value.toUpperCase()] || null;
+  const pattern = /(?:^|[\s,;|])(?:Q(?:uestion)?\.?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:–—]|(?=\s))\s*[\(\[]?([ABCDकखगघ])\)?\]?/giu;
+  for (const match of text.matchAll(pattern)) {
+    const number = Number(match[1]); const answer = option(match[2]);
+    if (!answer) { invalid.push(number); continue; }
+    if (answers.has(number)) duplicates.push(number); else answers.set(number, answer);
+  }
+  const mapped = [...answers.entries()].sort(([a], [b]) => a - b).map(([questionNumber, correctOption]) => ({ questionNumber: String(questionNumber), correctOption }));
+  return { answers: mapped, statistics: { answersExtracted: mapped.length, duplicates: [...new Set(duplicates)], invalid: [...new Set(invalid)], questionNumbers: mapped.map((answer) => answer.questionNumber) }, warnings: [...new Set([...duplicates.map((number) => `Question ${number} appears more than once in the answer key.`), ...invalid.map((number) => `Question ${number} has an invalid answer.`)])] };
+}
 
 function paperVisibleFilter(req: Request) { return { status: 'PUBLISHED', board: boardFor(req) }; }
 function serializePaper(paper: any) {
@@ -532,6 +551,28 @@ router.post('/admin/papers/:id/questions/import-pdf-file', authenticate, require
     if (!body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
     res.json(await extractMcqQuestions(body));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract questions from this local PDF.' }); }
+});
+
+router.post('/admin/papers/:id/answer-key/extract', authenticate, requireRole(['ADMIN']), async (req, res) => {
+  try {
+    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Answer-key extraction is scoped to UP Board Class 10.' });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    if (!paper?.answerKeyKey) return res.status(400).json({ error: 'Upload and verify the private Answer Key PDF first.' });
+    const response = await fetch(presignObject('GET', paper.answerKeyKey, undefined, 120));
+    if (!response.ok) throw new Error('The stored Answer Key PDF could not be read. Retry the upload.');
+    res.json(await extractAnswerKey(Buffer.from(await response.arrayBuffer())));
+  } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract the answer key PDF.' }); }
+});
+
+router.post('/admin/papers/:id/answer-key/extract-file', authenticate, requireRole(['ADMIN']), express.raw({ type: pdfType, limit: MAX_FILE_BYTES }), async (req, res) => {
+  try {
+    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Answer-key extraction is scoped to UP Board Class 10.' });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    if (!paper) return res.status(404).json({ error: 'Paper not found.' });
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+    if (!body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
+    res.json(await extractAnswerKey(body));
+  } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract this local Answer Key PDF.' }); }
 });
 router.post('/admin/papers/:id/assets/complete', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const key = cleanText(req.body.storageKey, 500); const prefix = `board/private/${board}/admin/${paper.id}/${field}/`; if (!key.startsWith(prefix)) return void res.status(400).json({ error: 'Unverified storage key.' }); await inspectObject(key, pdfType, Number(req.body.byteSize || 0)); const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } }); res.json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' }); } catch (error: any) { res.status(400).json({ error: error.message || 'PDF validation failed.' }); } });
 router.get('/admin/papers/:id/assets/:kind', authenticate, requireRole(staffRoles), async (req, res) => { try { const board = boardFor(req); const field = assetField(req.params.kind); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); const key = paper?.[field]; if (!key) return void res.status(404).json({ error: 'PDF has not been uploaded.' }); res.json({ url: presignObject('GET', key, undefined, 300), private: true }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to preview PDF.' }); } });

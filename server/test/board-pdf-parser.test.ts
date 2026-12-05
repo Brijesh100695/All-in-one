@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseMcqQuestionsText } from '../src/routes/board.routes';
+import { parseAnswerKeyText, parseMcqQuestionsText } from '../src/routes/board.routes';
 
 const parsed = parseMcqQuestionsText(`Page 1 of 2
 1. हाइड्रोजन का सूत्र (A) H₂ (B) H₂O (C) CO₂ (D) CH₄
@@ -19,3 +19,13 @@ assert.equal(parsed.questions[1].optionA, 'पहला विकल्प');
 assert.equal(parsed.questions[2].optionC, 'तीन');
 assert.equal(parsed.questions[2].optionD, 'चार');
 console.log('board PDF parser regression checks passed');
+
+const expected = 'B,C,D,A,C,B,D,A,C,B,A,D,C,B,D,A,C,B,D,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,A,C,D,B'.split(',');
+const answerText = expected.map((answer, index) => `${index + 1}. ${answer}`).join('  ');
+const answerKey = parseAnswerKeyText(answerText);
+assert.equal(answerKey.statistics.answersExtracted, 50);
+assert.deepEqual(answerKey.answers.map((answer) => answer.correctOption), expected);
+assert.equal(answerKey.warnings.length, 0);
+const hindiKey = parseAnswerKeyText('Q1 – ख  Q2: ग  प्रश्न 3 - घ  4. A');
+assert.deepEqual(hindiKey.answers.map((answer) => answer.correctOption), ['B', 'C', 'D', 'A']);
+console.log('answer-key parser regression checks passed');
