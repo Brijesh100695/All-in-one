@@ -493,11 +493,13 @@ model BoardExamPaper {
   readingTimeMinutes   Int                @default(15)
   instructions         String             @default("[]")
   questionPaperKey     String?
+  answerKeyKey         String?
   markingSchemeKey     String?
   allowPaperDownload   Boolean            @default(false)
   scheduledStartAt     DateTime?
   submissionDeadlineAt DateTime?
   uploadGraceMinutes   Int                @default(30)
+  finalUploadWindowSeconds Int              @default(120)
   accessType           String             @default("free") // free, premium
   status               String             @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
   sourceType           String             @default("INDEPENDENT_PRACTICE") // OFFICIAL_UPMSP, INDEPENDENT_PRACTICE
