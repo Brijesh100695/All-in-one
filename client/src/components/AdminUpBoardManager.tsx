@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, CheckCircle2, ChevronLeft, Eye, FilePenLine, FileText, Plus, Save, Send, Users } from 'lucide-react';
 import { api } from '../api';
 import { UpBoardPaperEditor } from './UpBoardPaperEditor';
+import { UpBoardMcqEvaluationWorkspace } from './UpBoardMcqEvaluationWorkspace';
 
 export function AdminUpBoardManager({ initialPortal = 'up-board-class-10' }: { initialPortal?: 'up-board-class-10' | 'cbse-class-10' }) {
   const [overview, setOverview] = useState<any>(null); const [subjects, setSubjects] = useState<any[]>([]); const [papers, setPapers] = useState<any[]>([]); const [submissions, setSubmissions] = useState<any[]>([]); const [active, setActive] = useState<'overview' | 'subjects' | 'papers' | 'submissions'>('overview'); const [selected, setSelected] = useState<any>(null); const [notice, setNotice] = useState(''); const [portal, setPortal] = useState<'up-board-class-10' | 'cbse-class-10'>(initialPortal);
@@ -49,6 +50,7 @@ function PaperEditor({ form, set, editing, subjects, loading, progress, onSave, 
 }
 
 function EvaluationWorkspace({ attempt, onBack, portal }: { attempt: any; onBack: () => void; portal: string }) {
+  if (portal === 'up-board-class-10' && attempt.paper.examinationMode === 'WRITTEN_MCQ') return <UpBoardMcqEvaluationWorkspace attempt={attempt} onBack={onBack} portal={portal} />;
   const [pageIndex, setPageIndex] = useState(0); const [pageUrl, setPageUrl] = useState(''); const [marks, setMarks] = useState<Record<string, any>>(() => Object.fromEntries((attempt.evaluation?.questionMarks || []).map((mark: any) => [mark.questionId, mark]))); const [feedback, setFeedback] = useState({ overallFeedback: attempt.evaluation?.overallFeedback || '', strengths: attempt.evaluation?.strengths || '', weaknesses: attempt.evaluation?.weaknesses || '', improvementSuggestions: attempt.evaluation?.improvementSuggestions || '' }); const [notice, setNotice] = useState(''); const pages = attempt.answerSheet?.pages || [];
   useEffect(() => { const page = pages[pageIndex]; if (page) api.getBoardPageUrl(portal, attempt.id, page.id).then((r) => setPageUrl(r.url)).catch((e) => setNotice(e.message)); }, [pageIndex, attempt.id, portal]);
   const total = attempt.paper.questions.reduce((sum: number, q: any) => sum + Number(marks[q.id]?.obtainedMarks || 0), 0);
