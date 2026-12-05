@@ -856,12 +856,19 @@ export const App: React.FC = () => {
             )}
 
             {activeTab === 'live-tests' && (
-              <StudentLiveTests
-                currentUser={currentUser}
-                portalSlug={selectedExamSlug}
-                onOpenAuthModal={openAuthPage}
-                onStartLiveExam={handleStartLiveExam}
-              />
+              currentUser?.boardAssignment === 'UP_BOARD_CLASS_10' ? (
+                <UpBoardWrittenPortal
+                  publicOnly={false}
+                  onLogin={() => openAuthPage('login')}
+                />
+              ) : (
+                <StudentLiveTests
+                  currentUser={currentUser}
+                  portalSlug={selectedExamSlug}
+                  onOpenAuthModal={openAuthPage}
+                  onStartLiveExam={handleStartLiveExam}
+                />
+              )
             )}
 
             {activeTab === 'up-board' && (
