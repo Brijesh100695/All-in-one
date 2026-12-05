@@ -212,7 +212,17 @@ function receipt(req: Request) { return `${boardFor(req) === 'CBSE_CLASS_10' ? '
 
 async function livePortalOrNull(req: Request) {
   const portal = await ensureBoardPortalRegistry(boardFor(req));
-  return isBoardPortalLive(portal) ? portal : null;
+  if (isBoardPortalLive(portal)) return portal;
+  // A previously-created UP registry row can be left in a stale draft status
+  // by the shared portal editor. Once an administrator explicitly publishes a
+  // UP paper, recover that stale registry row so the student board dashboard
+  // can see the published exam. Explicit DISABLED/COMING_SOON settings remain
+  // fail-closed and are never overridden.
+  if (boardFor(req) === 'UP_BOARD_CLASS_10' && portal.accessMode !== 'DISABLED' && !portal.isComingSoon) {
+    const publishedPaperCount = await prisma.boardExamPaper.count({ where: { board: 'UP_BOARD_CLASS_10', status: 'PUBLISHED' } });
+    if (publishedPaperCount > 0) return prisma.exam.update({ where: { id: portal.id }, data: { status: 'ACTIVE' } });
+  }
+  return null;
 }
 
 // Public landing content contains no student records or private URLs.
