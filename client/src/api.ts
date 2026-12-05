@@ -1145,6 +1145,16 @@ export const api = {
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),
   saveBoardEvaluation: (portal: string, attemptId: string, data: any) => request<any>(`/${portal}/admin/submissions/${attemptId}/evaluation`, { method: 'POST', body: JSON.stringify(data) }),
+  uploadBoardCheckedCopy: (portal: string, attemptId: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/${portal}/admin/submissions/${attemptId}/checked-copy/upload`);
+    const token = getStoredToken(); if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', 'application/pdf');
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.max(1, Math.round((event.loaded / event.total) * 100))); };
+    xhr.onerror = () => reject(new Error('Network upload failed. Please retry the checked answer sheet.'));
+    xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `Upload failed (${xhr.status}).`)); } catch { reject(new Error('Upload response was invalid.')); } };
+    xhr.send(file);
+  }),
   saveBoardAnnotations: (portal: string, attemptId: string, data: any) => request<any>(`/${portal}/admin/submissions/${attemptId}/annotations`, { method: 'POST', body: JSON.stringify(data) }),
   publishBoardResult: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}/publish`, { method: 'POST' }),
   requestBoardResubmission: (portal: string, attemptId: string, message: string) => request<any>(`/${portal}/admin/submissions/${attemptId}/resubmission`, { method: 'POST', body: JSON.stringify({ message }) }),

@@ -5,15 +5,14 @@ import { BoardAssignment } from '@prisma/client';
 import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../board-portal';
+import { MAX_FILE_BYTES, pdfType, requireStorageConfig, presignObject, inspectObject, uploadBuffer, downloadBuffer, storageKeyForUpload, storageKeyMatchesPrefix, storageStatus } from '../services/board-storage';
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
 const nodeRequire = createRequire(import.meta.url);
 const pdfParse: any = nodeRequire('pdf-parse');
 const MAX_PAGES = Math.max(1, Number(process.env.BOARD_MAX_PAGES || 40));
-const MAX_FILE_BYTES = Math.max(1_000_000, Number(process.env.BOARD_MAX_FILE_BYTES || 15 * 1024 * 1024));
 const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
-const pdfType = 'application/pdf';
 const staffRoles = ['ADMIN', 'CONTENT_REVIEWER'];
 const cleanText = (value: unknown, max = 4000) => String(value || '').trim().slice(0, max);
 const userId = (req: Request) => req.user!.id;
@@ -40,63 +39,6 @@ async function canAccessPaper(req: Request, paper: { id: string; accessType: str
   });
 }
 
-function storageConfig() {
-  const endpoint = cleanText(process.env.BOARD_STORAGE_ENDPOINT).replace(/\/$/, '');
-  const bucket = cleanText(process.env.BOARD_STORAGE_BUCKET);
-  const accessKey = cleanText(process.env.BOARD_STORAGE_ACCESS_KEY_ID);
-  const secret = cleanText(process.env.BOARD_STORAGE_SECRET_ACCESS_KEY);
-  const region = cleanText(process.env.BOARD_STORAGE_REGION || 'auto');
-  if (!endpoint || !bucket || !accessKey || !secret) return null;
-  return { endpoint, bucket, accessKey, secret, region };
-}
-const storageEnvironmentKeys = ['BOARD_STORAGE_ENDPOINT', 'BOARD_STORAGE_BUCKET', 'BOARD_STORAGE_ACCESS_KEY_ID', 'BOARD_STORAGE_SECRET_ACCESS_KEY'];
-function requireStorageConfig() {
-  const config = storageConfig();
-  if (config) return config;
-  const missing = storageEnvironmentKeys.filter((key) => !cleanText(process.env[key]));
-  const error: any = new Error(`Private object storage is not configured on the server. Add the missing Render environment variables: ${missing.join(', ')}.`);
-  error.code = 'STORAGE_NOT_CONFIGURED'; error.statusCode = 503; throw error;
-}
-const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
-const hmac = (key: crypto.BinaryLike, value: string) => crypto.createHmac('sha256', key).update(value).digest();
-function encodeKey(key: string) { return key.split('/').map(encodeURIComponent).join('/'); }
-
-/** Minimal AWS SigV4 presigner; compatible with a private Cloudflare R2/S3 bucket without exposing credentials. */
-function presignObject(method: 'GET' | 'PUT' | 'HEAD', key: string, contentType?: string, expires = 900) {
-  const config = requireStorageConfig();
-  const url = new URL(config.endpoint);
-  const host = url.host;
-  const now = new Date();
-  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
-  const date = amzDate.slice(0, 8);
-  const scope = `${date}/${config.region}/s3/aws4_request`;
-  const uri = `/${encodeURIComponent(config.bucket)}/${encodeKey(key)}`;
-  const params = new URLSearchParams({
-    'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${config.accessKey}/${scope}`,
-    'X-Amz-Date': amzDate, 'X-Amz-Expires': String(expires), 'X-Amz-SignedHeaders': contentType ? 'content-type;host' : 'host',
-  });
-  const sorted = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
-  const canonicalHeaders = contentType ? `content-type:${contentType}\nhost:${host}\n` : `host:${host}\n`;
-  const canonicalRequest = `${method}\n${uri}\n${sorted}\n${canonicalHeaders}\n${contentType ? 'content-type;host' : 'host'}\nUNSIGNED-PAYLOAD`;
-  const signingKey = hmac(hmac(hmac(hmac(`AWS4${config.secret}`, date), config.region), 's3'), 'aws4_request');
-  const signature = crypto.createHmac('sha256', signingKey).update(`AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${hash(canonicalRequest)}`).digest('hex');
-  return `${config.endpoint}${uri}?${sorted}&X-Amz-Signature=${signature}`;
-}
-
-async function inspectObject(key: string, contentType: string, expectedBytes: number) {
-  const head = await fetch(presignObject('HEAD', key, undefined, 60), { method: 'HEAD' });
-  const length = Number(head.headers.get('content-length') || 0);
-  if (!head.ok || !length || length > MAX_FILE_BYTES || (expectedBytes && Math.abs(length - expectedBytes) > 1024)) throw new Error('Uploaded file could not be verified.');
-  const sample = new Uint8Array(await (await fetch(presignObject('GET', key, undefined, 60), { headers: { Range: 'bytes=0-15' } })).arrayBuffer());
-  const isPdf = sample[0] === 0x25 && sample[1] === 0x50 && sample[2] === 0x44 && sample[3] === 0x46;
-  const isJpeg = sample[0] === 0xff && sample[1] === 0xd8 && sample[2] === 0xff;
-  const isPng = sample[0] === 0x89 && sample[1] === 0x50 && sample[2] === 0x4e && sample[3] === 0x47;
-  const isWebp = String.fromCharCode(...sample.slice(0, 4)) === 'RIFF' && String.fromCharCode(...sample.slice(8, 12)) === 'WEBP';
-  // HEIC/HEIF magic begins with ftyp; exact brands differ by device.
-  const isHeif = String.fromCharCode(...sample.slice(4, 8)) === 'ftyp';
-  if (!((contentType === 'application/pdf' && isPdf) || (contentType === 'image/jpeg' && isJpeg) || (contentType === 'image/png' && isPng) || (contentType === 'image/webp' && isWebp) || ((contentType === 'image/heic' || contentType === 'image/heif') && isHeif))) throw new Error('File signature does not match its declared type.');
-  return length;
-}
 async function extractMcqQuestions(buffer: Buffer) {
   const parsed = await pdfParse(buffer);
   return parseMcqQuestionsText(String(parsed.text || ''));
@@ -323,8 +265,17 @@ router.post('/attempts/:attemptId/upload-intent', authenticate, async (req, res)
   if (!allowedTypes.has(contentType) || !size || size > MAX_FILE_BYTES || !name) return res.status(400).json({ error: `Only PDF/JPG/PNG/WebP/HEIC files up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB are accepted.` });
   if ((attempt.answerSheet?.pages.length || 0) >= MAX_PAGES) return res.status(400).json({ error: `Maximum ${MAX_PAGES} answer-sheet pages allowed.` });
   const ext = contentType === 'application/pdf' ? 'pdf' : contentType.split('/')[1].replace('jpeg', 'jpg');
-  const key = `board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/${crypto.randomUUID()}.${ext}`;
-  try { res.json({ storageKey: key, uploadUrl: presignObject('PUT', key, contentType, 900), requiredHeaders: { 'Content-Type': contentType }, maxBytes: MAX_FILE_BYTES }); }
+  const logicalKey = `board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/${crypto.randomUUID()}.${ext}`;
+  const useCloudinary = boardFor(req) === 'UP_BOARD_CLASS_10' && storageStatus().provider === 'cloudinary';
+  const key = storageKeyForUpload(logicalKey, contentType, useCloudinary);
+  try {
+    if (storageStatus(useCloudinary).provider === 'cloudinary') {
+      requireStorageConfig('cloudinary');
+      const uploadUrl = `${req.protocol}://${req.get('host')}${req.baseUrl}/attempts/${attempt.id}/upload-private`;
+      return res.json({ provider: 'cloudinary', storageKey: key, uploadUrl, requiredHeaders: { 'Content-Type': contentType, 'X-Board-Storage-Key': key, 'X-Board-Filename': name }, maxBytes: MAX_FILE_BYTES });
+    }
+    res.json({ provider: 's3', storageKey: key, uploadUrl: presignObject('PUT', key, contentType, 900), requiredHeaders: { 'Content-Type': contentType }, maxBytes: MAX_FILE_BYTES });
+  }
   catch (error: any) { res.status(503).json({ error: error.message || 'Private upload storage is unavailable.' }); }
 });
 
@@ -335,7 +286,7 @@ router.post('/attempts/:attemptId/pages', authenticate, async (req, res) => {
   if (new Date() < attempt.writingEndsAt) return res.status(409).json({ error: 'Answer-sheet upload opens only during the final authorised upload window.' });
   if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The upload deadline has passed.' });
   const storageKey = cleanText(req.body.storageKey, 500); const contentType = cleanText(req.body.contentType).toLowerCase(); const filename = cleanText(req.body.filename, 120); const expectedBytes = Number(req.body.byteSize || 0);
-  if (!storageKey.startsWith(`board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/`) || !allowedTypes.has(contentType) || !filename) return res.status(400).json({ error: 'Invalid uploaded-file reference.' });
+  if (!storageKeyMatchesPrefix(storageKey, `board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/`) || !allowedTypes.has(contentType) || !filename) return res.status(400).json({ error: 'Invalid uploaded-file reference.' });
   if ((attempt.answerSheet?.pages.length || 0) >= MAX_PAGES) return res.status(400).json({ error: 'Page limit reached.' });
   try {
     const byteSize = await inspectObject(storageKey, contentType, expectedBytes);
@@ -349,6 +300,27 @@ router.post('/attempts/:attemptId/pages', authenticate, async (req, res) => {
     });
     res.status(201).json({ page });
   } catch (error: any) { res.status(400).json({ error: error.message || 'Upload validation failed.' }); }
+});
+
+// Cloudinary uses an authenticated server-side upload so the browser never
+// receives Cloudinary API secrets. S3/R2 clients continue using their signed
+// PUT URL from upload-intent.
+router.put('/attempts/:attemptId/upload-private', authenticate, express.raw({ type: '*/*', limit: MAX_FILE_BYTES }), async (req, res) => {
+  try {
+    const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } } });
+    if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
+    if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Final submission is locked.' });
+    if (new Date() < attempt.writingEndsAt) return res.status(409).json({ error: 'Answer-sheet upload opens only during the final authorised upload window.' });
+    if (new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The upload deadline has passed.' });
+    const contentType = cleanText(req.header('Content-Type')).toLowerCase().split(';')[0];
+    const filename = cleanText(req.header('X-Board-Filename'), 120);
+    const storageKey = cleanText(req.header('X-Board-Storage-Key'), 500);
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+    if (boardFor(req) !== 'UP_BOARD_CLASS_10' || storageStatus(true).provider !== 'cloudinary' || !storageKeyMatchesPrefix(storageKey, `board/private/${boardFor(req)}/${attempt.userId}/${attempt.id}/`) || !allowedTypes.has(contentType) || !filename || !body.length || body.length > MAX_FILE_BYTES) return res.status(400).json({ error: 'Invalid authenticated upload request.' });
+    await uploadBuffer(storageKey, body, contentType);
+    await inspectObject(storageKey, contentType, body.length);
+    res.status(201).json({ uploaded: true, storageKey });
+  } catch (error: any) { res.status(error.statusCode || 400).json({ error: error.message || 'Cloudinary answer-sheet upload failed.' }); }
 });
 
 router.patch('/attempts/:attemptId/pages', authenticate, async (req, res) => {
@@ -494,7 +466,10 @@ function assertPublishable(data: any, questionPaperKey?: string | null, answerKe
   const numbers = questions.map((question) => Number(question.questionNumber));
   if (numbers.some((number, index) => number !== index + 1) || new Set(numbers).size !== numbers.length) throw new Error(`MCQ questions must be numbered uniquely and sequentially from 1 to ${questions.length}.`);
   if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode) && questions.some((q) => !cleanText(q.title, 500) || !cleanText(q.optionA, 1000) || !cleanText(q.optionB, 1000) || !cleanText(q.optionC, 1000) || !cleanText(q.optionD, 1000))) throw new Error('Structured MCQ publication requires question text and all four options for every question.');
-  if (data.examinationMode === 'WRITTEN_MCQ') requireStorageConfig();
+  if (data.examinationMode === 'WRITTEN_MCQ') {
+    if (String(data.paperCode || '').toUpperCase().startsWith('UP-')) requireStorageConfig();
+    else requireStorageConfig('s3');
+  }
 }
 router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); if (data.status !== 'DRAFT') throw new Error('Create papers as drafts, then upload and publish them.'); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); const questions = Array.isArray(req.body.questions) ? req.body.questions : []; const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); const paper = await prisma.$transaction(async (tx) => { const created = await tx.boardExamPaper.create({ data: { ...data, board, createdBy: userId(req) } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: created.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); return tx.boardExamPaper.findUniqueOrThrow({ where: { id: created.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
 router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); const existing = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !subject) return res.status(404).json({ error: 'Board paper or subject not found.' }); if (existing._count.attempts && JSON.stringify(data) !== JSON.stringify({ ...existing, instructions: existing.instructions })) throw new Error('An examination with attempts cannot be silently edited. Archive it and create a replacement paper.'); const questions = Array.isArray(req.body.questions) ? req.body.questions : existing.questions; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } assertPublishable(data, existing.questionPaperKey, existing.answerKeyKey, questions); const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (Array.isArray(req.body.questions)) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); } return tx.boardExamPaper.findUniqueOrThrow({ where: { id: updated.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
@@ -517,11 +492,11 @@ router.post('/admin/papers/:id/launch-now', authenticate, requireRole(['ADMIN'])
 // Paper assets use server-issued, board-scoped private keys. A draft ID is always
 // required, so a file can never be attached to another board's paper.
 router.get('/admin/storage/status', authenticate, requireRole(['ADMIN']), async (_req, res) => {
-  const missing = storageEnvironmentKeys.filter((key) => !cleanText(process.env[key]));
+  const status = storageStatus(boardFor(_req) === 'UP_BOARD_CLASS_10' && storageStatus().provider === 'cloudinary');
   const endpoint = cleanText(process.env.BOARD_STORAGE_ENDPOINT).replace(/\/$/, '');
-  res.json({ configured: missing.length === 0, missing, endpointHost: endpoint ? new URL(endpoint).host : null, bucketConfigured: Boolean(cleanText(process.env.BOARD_STORAGE_BUCKET)), corsRequired: true });
+  res.json({ ...status, endpointHost: endpoint ? new URL(endpoint).host : null, bucketConfigured: Boolean(cleanText(process.env.BOARD_STORAGE_BUCKET)), corsRequired: status.provider === 's3' });
 });
-router.post('/admin/papers/:id/assets/upload-intent', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const filename = cleanText(req.body.filename, 120); const size = Number(req.body.byteSize || 0); if (cleanText(req.body.contentType).toLowerCase() !== pdfType || !filename.toLowerCase().endsWith('.pdf') || !size || size > MAX_FILE_BYTES) return void res.status(400).json({ error: `Select a PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` }); const key = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`; res.json({ storageKey: key, uploadUrl: presignObject('PUT', key, pdfType, 900), requiredHeaders: { 'Content-Type': pdfType }, maxBytes: MAX_FILE_BYTES }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private upload storage is unavailable.' }); } });
+router.post('/admin/papers/:id/assets/upload-intent', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const filename = cleanText(req.body.filename, 120); const size = Number(req.body.byteSize || 0); if (cleanText(req.body.contentType).toLowerCase() !== pdfType || !filename.toLowerCase().endsWith('.pdf') || !size || size > MAX_FILE_BYTES) return void res.status(400).json({ error: `Select a PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` }); const useCloudinary = board === 'UP_BOARD_CLASS_10' && storageStatus().provider === 'cloudinary'; const logicalKey = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`; const key = storageKeyForUpload(logicalKey, pdfType, useCloudinary); if (storageStatus(useCloudinary).provider === 'cloudinary') { const uploadUrl = `${req.protocol}://${req.get('host')}${req.baseUrl}/papers/${paper.id}/assets/upload`; return res.json({ provider: 'cloudinary', storageKey: key, uploadUrl, requiredHeaders: { 'Content-Type': pdfType, 'X-Board-Asset-Kind': String(req.body.kind), 'X-Board-Filename': filename, 'X-Board-Storage-Key': key }, maxBytes: MAX_FILE_BYTES }); } res.json({ provider: 's3', storageKey: key, uploadUrl: presignObject('PUT', key, pdfType, 900), requiredHeaders: { 'Content-Type': pdfType }, maxBytes: MAX_FILE_BYTES }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private upload storage is unavailable.' }); } });
 
 // Browser-to-R2 PUTs can be blocked by a customer's bucket CORS policy. This
 // authenticated raw-PDF fallback keeps the same private key/verification rules
@@ -535,9 +510,13 @@ router.post('/admin/papers/:id/assets/upload', authenticate, requireRole(['ADMIN
     const filename = cleanText(req.header('X-Board-Filename'), 120);
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
     if (!filename.toLowerCase().endsWith('.pdf') || !body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return void res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
-    const key = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`;
-    const put = await fetch(presignObject('PUT', key, pdfType, 900), { method: 'PUT', headers: { 'Content-Type': pdfType }, body });
-    if (!put.ok) return void res.status(502).json({ error: `Storage upload failed (${put.status}). Please retry.` });
+    const logicalKey = `board/private/${board}/admin/${paper.id}/${field}/${crypto.randomUUID()}.pdf`;
+    const requestedKey = cleanText(req.header('X-Board-Storage-Key'), 500);
+    const useCloudinary = board === 'UP_BOARD_CLASS_10' && storageStatus().provider === 'cloudinary';
+    const key = storageStatus(useCloudinary).provider === 'cloudinary' && requestedKey ? requestedKey : storageKeyForUpload(logicalKey, pdfType, useCloudinary);
+    if (storageStatus(useCloudinary).provider === 'cloudinary') requireStorageConfig('cloudinary');
+    if (storageStatus(useCloudinary).provider === 'cloudinary' && requestedKey && !storageKeyMatchesPrefix(key, `board/private/${board}/admin/${paper.id}/${field}/`)) return void res.status(400).json({ error: 'Unverified Cloudinary storage key.' });
+    await uploadBuffer(key, body, pdfType);
     await inspectObject(key, pdfType, body.length);
     const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } });
     res.status(201).json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' });
@@ -549,9 +528,7 @@ router.post('/admin/papers/:id/questions/import-pdf', authenticate, requireRole(
     if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'PDF question import is scoped to UP Board Class 10.' });
     const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
     if (!paper?.questionPaperKey) return res.status(400).json({ error: 'Upload and verify the Question Paper PDF before importing questions.' });
-    const response = await fetch(presignObject('GET', paper.questionPaperKey, undefined, 120));
-    if (!response.ok) throw new Error('The stored question-paper PDF could not be read. Retry the upload.');
-    res.json(await extractMcqQuestions(Buffer.from(await response.arrayBuffer())));
+    res.json(await extractMcqQuestions(await downloadBuffer(paper.questionPaperKey)));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract questions from this PDF.' }); }
 });
 
@@ -571,9 +548,7 @@ router.post('/admin/papers/:id/answer-key/extract', authenticate, requireRole(['
     if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Answer-key extraction is scoped to UP Board Class 10.' });
     const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
     if (!paper?.answerKeyKey) return res.status(400).json({ error: 'Upload and verify the private Answer Key PDF first.' });
-    const response = await fetch(presignObject('GET', paper.answerKeyKey, undefined, 120));
-    if (!response.ok) throw new Error('The stored Answer Key PDF could not be read. Retry the upload.');
-    res.json(await extractAnswerKey(Buffer.from(await response.arrayBuffer())));
+    res.json(await extractAnswerKey(await downloadBuffer(paper.answerKeyKey)));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract the answer key PDF.' }); }
 });
 
@@ -587,12 +562,30 @@ router.post('/admin/papers/:id/answer-key/extract-file', authenticate, requireRo
     res.json(await extractAnswerKey(body));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract this local Answer Key PDF.' }); }
 });
-router.post('/admin/papers/:id/assets/complete', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const key = cleanText(req.body.storageKey, 500); const prefix = `board/private/${board}/admin/${paper.id}/${field}/`; if (!key.startsWith(prefix)) return void res.status(400).json({ error: 'Unverified storage key.' }); await inspectObject(key, pdfType, Number(req.body.byteSize || 0)); const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } }); res.json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' }); } catch (error: any) { res.status(400).json({ error: error.message || 'PDF validation failed.' }); } });
+router.post('/admin/papers/:id/assets/complete', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); if (!paper) return void res.status(404).json({ error: 'Paper not found.' }); const field = assetField(req.body.kind); const key = cleanText(req.body.storageKey, 500); const prefix = `board/private/${board}/admin/${paper.id}/${field}/`; if (!storageKeyMatchesPrefix(key, prefix)) return void res.status(400).json({ error: 'Unverified storage key.' }); await inspectObject(key, pdfType, Number(req.body.byteSize || 0)); const updated = await prisma.boardExamPaper.update({ where: { id: paper.id }, data: { [field]: key } }); res.json({ paper: serializePaper(updated), message: 'PDF uploaded and verified.' }); } catch (error: any) { res.status(400).json({ error: error.message || 'PDF validation failed.' }); } });
 router.get('/admin/papers/:id/assets/:kind', authenticate, requireRole(staffRoles), async (req, res) => { try { const board = boardFor(req); const field = assetField(req.params.kind); const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } }); const key = paper?.[field]; if (!key) return void res.status(404).json({ error: 'PDF has not been uploaded.' }); res.json({ url: presignObject('GET', key, undefined, 300), private: true }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to preview PDF.' }); } });
 
 router.get('/admin/submissions', authenticate, requireRole(staffRoles), async (req, res) => { const status = cleanText(req.query.status).toUpperCase(); const submissions = await prisma.boardExamAttempt.findMany({ where: { submittedAt: { not: null }, paper: { board: boardFor(req) }, ...(status ? { status } : {}) }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true } }, answerSheet: true, evaluation: true }, orderBy: { submittedAt: 'asc' } }); res.json({ submissions }); });
 router.get('/admin/submissions/:attemptId', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { user: { select: { id: true, name: true, email: true, studentId: true } }, paper: { include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } } } }, answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } }, annotations: true } }, evaluation: { include: { questionMarks: true } } } }); if (!attempt) return res.status(404).json({ error: 'Submission not found.' }); if (attempt.status === 'SUBMITTED') await prisma.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); res.json({ attempt }); });
 router.post('/admin/submissions/:attemptId/evaluation', authenticate, requireRole(staffRoles), async (req, res) => { try { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { paper: { include: { questions: true } } } }); if (!attempt?.submittedAt) return res.status(400).json({ error: 'Only submitted copies can be evaluated.' }); const marks = Array.isArray(req.body.marks) ? req.body.marks : []; const questionById = new Map(attempt.paper.questions.map((q) => [q.id, q])); const isMcq = attempt.paper.examinationMode === 'WRITTEN_MCQ'; let total = 0; const normalized = marks.map((mark: any) => { const question = questionById.get(mark.questionId); if (!question) throw new Error('A submitted mark does not belong to this paper.'); if (isMcq) { const studentAnswer = cleanText(mark.studentAnswer, 1).toUpperCase() || 'UNATTEMPTED'; if (!['A', 'B', 'C', 'D', 'UNATTEMPTED'].includes(studentAnswer) || !question.correctOption) throw new Error(`Invalid confirmed option for question ${question.questionNumber}.`); const correct = studentAnswer === question.correctOption; const attempted = studentAnswer !== 'UNATTEMPTED'; const amount = !attempted ? 0 : correct ? question.maximumMarks : attempt.paper.negativeMarkingEnabled ? -attempt.paper.negativeMarks : 0; total += amount; return { questionId: question.id, obtainedMarks: amount, status: !attempted ? 'UNATTEMPTED' : correct ? 'CORRECT' : 'INCORRECT', studentAnswer, remarks: cleanText(mark.remarks, 1000) || null }; } const amount = Number(mark.obtainedMarks); if (!Number.isFinite(amount) || amount < 0 || amount > question.maximumMarks || (!attempt.paper.allowFractionalMarks && !Number.isInteger(amount))) throw new Error(`Invalid marks for question ${question.questionNumber}.`); total += amount; return { questionId: question.id, obtainedMarks: amount, status: ['CORRECT', 'INCORRECT', 'PARTIAL', 'UNATTEMPTED'].includes(cleanText(mark.status).toUpperCase()) ? cleanText(mark.status).toUpperCase() : 'UNATTEMPTED', studentAnswer: null, remarks: cleanText(mark.remarks, 1000) || null }; }); if (total > attempt.paper.maximumMarks + 0.001) throw new Error('Total cannot exceed paper maximum marks.'); const evaluation = await prisma.$transaction(async (tx) => { const ev = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null }, update: { evaluatorId: userId(req), status: 'DRAFT', totalMarks: total, overallFeedback: cleanText(req.body.overallFeedback, 4000) || null, strengths: cleanText(req.body.strengths, 2000) || null, weaknesses: cleanText(req.body.weaknesses, 2000) || null, improvementSuggestions: cleanText(req.body.improvementSuggestions, 2000) || null } }); await tx.boardQuestionMark.deleteMany({ where: { evaluationId: ev.id } }); if (normalized.length) await tx.boardQuestionMark.createMany({ data: normalized.map((m: any) => ({ evaluationId: ev.id, ...m })) }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'UNDER_EVALUATION' } }); return ev; }); res.json({ evaluation, totalMarks: total }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save evaluation.' }); } });
+router.post('/admin/submissions/:attemptId/checked-copy/upload', authenticate, requireRole(staffRoles), express.raw({ type: pdfType, limit: MAX_FILE_BYTES }), async (req, res) => {
+  try {
+    const board = boardFor(req);
+    if (board !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Checked-copy uploads are scoped to UP Board Class 10.' });
+    const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board }, evaluation: { isNot: null } }, include: { evaluation: true } });
+    if (!attempt?.evaluation) return res.status(400).json({ error: 'Save the evaluation draft before uploading a checked answer sheet.' });
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
+    if (!body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return res.status(400).json({ error: `Select a valid checked-answer PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
+    const logicalKey = `board/private/${board}/evaluation/${attempt.id}/${crypto.randomUUID()}.pdf`;
+    const useCloudinary = storageStatus().provider === 'cloudinary';
+    if (useCloudinary) requireStorageConfig('cloudinary');
+    const key = storageKeyForUpload(logicalKey, pdfType, useCloudinary);
+    await uploadBuffer(key, body, pdfType);
+    await inspectObject(key, pdfType, body.length);
+    const evaluation = await prisma.boardEvaluation.update({ where: { id: attempt.evaluation.id }, data: { checkedCopyKey: key } });
+    res.status(201).json({ evaluation, url: presignObject('GET', key, undefined, 300), message: 'Checked answer sheet uploaded and verified.' });
+  } catch (error: any) { res.status(error.statusCode || (error.code === 'STORAGE_NOT_CONFIGURED' ? 503 : 400)).json({ error: error.message || 'Checked answer sheet upload failed.', code: error.code || 'UPLOAD_FAILED' }); }
+});
 router.post('/admin/submissions/:attemptId/annotations', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } } } }); if (!attempt?.answerSheet) return res.status(404).json({ error: 'Answer sheet not found.' }); const pageId = cleanText(req.body.pageId, 100) || null; if (pageId && !attempt.answerSheet.pages.some((p) => p.id === pageId)) return res.status(400).json({ error: 'Page does not belong to this sheet.' }); const annotation = await prisma.boardAnnotation.create({ data: { answerSheetId: attempt.answerSheet.id, pageId, evaluatorId: userId(req), annotationJson: JSON.stringify(req.body.operations || []) } }); res.status(201).json({ annotation }); });
 router.post('/admin/submissions/:attemptId/publish', authenticate, requireRole(staffRoles), async (req, res) => { const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } }, include: { paper: true, evaluation: { include: { questionMarks: true } } } }); if (!attempt?.evaluation || !attempt.submittedAt) return res.status(400).json({ error: 'Save an evaluation before publishing.' }); const total = attempt.evaluation.questionMarks.reduce((sum, mark) => sum + mark.obtainedMarks, 0); const percentage = Number(((total / attempt.paper.maximumMarks) * 100).toFixed(2)); const passed = percentage >= attempt.paper.passPercentage; const grade = percentage >= 90 ? 'A1' : percentage >= 80 ? 'A2' : percentage >= 70 ? 'B1' : percentage >= 60 ? 'B2' : percentage >= 50 ? 'C1' : percentage >= 40 ? 'C2' : percentage >= attempt.paper.passPercentage ? 'D' : 'E'; const result = await prisma.$transaction(async (tx) => { const updated = await tx.boardEvaluation.update({ where: { id: attempt.evaluation!.id }, data: { status: 'PUBLISHED', totalMarks: total, publishedAt: new Date() } }); const created = await tx.boardResult.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed }, update: { obtainedMarks: total, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed, publishedAt: new Date() } }); await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { status: 'RESULT_PUBLISHED' } }); await tx.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Written exam result published', message: `${attempt.paper.title}: ${total}/${attempt.paper.maximumMarks}`, type: 'BOARD_RESULT' } }); return { updated, created }; }); res.json({ result: result.created }); });
 router.post('/admin/submissions/:attemptId/resubmission', authenticate, requireRole(staffRoles), async (req, res) => { const existing = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, paper: { board: boardFor(req) } } }); if (!existing) return res.status(404).json({ error: 'Submission not found.' }); const attempt = await prisma.boardExamAttempt.update({ where: { id: existing.id }, data: { status: 'RESUBMISSION_REQUIRED', resubmissionAllowed: true, submittedAt: null } }); await prisma.liveTestNotification.create({ data: { userId: attempt.userId, title: 'Resubmission required', message: cleanText(req.body.message, 1000) || 'Please upload a clearer answer sheet before the revised deadline.', type: 'BOARD_RESUBMISSION' } }); res.json({ attempt }); });
