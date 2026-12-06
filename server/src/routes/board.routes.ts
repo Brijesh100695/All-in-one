@@ -9,6 +9,22 @@ import { MAX_FILE_BYTES, pdfType, requireStorageConfig, presignObject, inspectOb
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
+// Express 4 does not forward rejected promises from async handlers. Wrap every
+// board route/middleware once so database, storage and parser failures reach
+// the application error handler rather than becoming unhandled rejections.
+const routeMethods = ['get', 'post', 'put', 'patch', 'delete', 'use'] as const;
+for (const method of routeMethods) {
+  const original = (router as any)[method].bind(router);
+  (router as any)[method] = (...args: any[]) => original(...args.map((value: any) => {
+    if (typeof value !== 'function' || value.length === 4) return value;
+    return (req: Request, res: Response, next: any) => {
+      try {
+        const outcome = value(req, res, next);
+        if (outcome && typeof outcome.catch === 'function') void outcome.catch(next);
+      } catch (error) { next(error); }
+    };
+  }));
+}
 const nodeRequire = createRequire(import.meta.url);
 const pdfParse: any = nodeRequire('pdf-parse');
 const MAX_PAGES = Math.max(1, Number(process.env.BOARD_MAX_PAGES || 40));
@@ -161,13 +177,13 @@ function receipt(req: Request) { return `${boardFor(req) === 'CBSE_CLASS_10' ? '
 async function livePortalOrNull(req: Request) {
   const portal = await ensureBoardPortalRegistry(boardFor(req));
   if (isBoardPortalLive(portal)) return portal;
-  // A previously-created UP registry row can be left in a stale draft status
+  // A previously-created board registry row can be left in a stale draft status
   // by the shared portal editor. Once an administrator explicitly publishes a
-  // UP paper, recover that stale registry row so the student board dashboard
+  // board paper, recover that stale registry row so the student board dashboard
   // can see the published exam. Explicit DISABLED/COMING_SOON settings remain
   // fail-closed and are never overridden.
-  if (boardFor(req) === 'UP_BOARD_CLASS_10' && portal.accessMode !== 'DISABLED' && !portal.isComingSoon) {
-    const publishedPaperCount = await prisma.boardExamPaper.count({ where: { board: 'UP_BOARD_CLASS_10', status: 'PUBLISHED' } });
+  if (portal.accessMode !== 'DISABLED' && !portal.isComingSoon) {
+    const publishedPaperCount = await prisma.boardExamPaper.count({ where: { board: boardFor(req), status: 'PUBLISHED' } });
     if (publishedPaperCount > 0) return prisma.exam.update({ where: { id: portal.id }, data: { status: 'ACTIVE' } });
   }
   return null;
@@ -201,11 +217,6 @@ router.get('/papers', authenticate, async (req, res) => {
   if (!(await livePortalOrNull(req))) return void res.status(404).json({ error: 'This board written-practice portal is not currently published.' });
   const type = cleanText(req.query.type).toUpperCase();
   const subjectId = cleanText(req.query.subjectId);
-  if (boardFor(req) === 'CBSE_CLASS_10') {
-    const papers = await prisma.boardExamPaper.findMany({ where: { ...paperVisibleFilter(req), ...(type ? { paperType: type } : {}), ...(subjectId ? { subjectId } : {}) }, include: { subject: true }, orderBy: [{ scheduledStartAt: 'asc' }, { createdAt: 'desc' }] });
-    const attempts = await prisma.boardExamAttempt.findMany({ where: { userId: userId(req), paperId: { in: papers.map((p) => p.id) } }, select: { paperId: true, id: true, status: true, writingEndsAt: true, uploadDeadlineAt: true, submittedAt: true } });
-    return res.json({ papers: papers.map((paper) => ({ ...serializePaper(paper), access: paper.accessType === 'free' || isStaff(req) ? 'allowed' : 'locked', attempt: attempts.find((a) => a.paperId === paper.id) })) });
-  }
   const papers = await prisma.boardExamPaper.findMany({ where: { ...paperVisibleFilter(req), ...(type ? { paperType: type } : {}), ...(subjectId ? { subjectId } : {}) }, include: { subject: true, _count: { select: { questions: true, registrations: { where: { status: 'CONFIRMED' } } } }, registrations: { where: { userId: userId(req) }, select: { id: true, status: true, registeredAt: true } }, attempts: { where: { userId: userId(req) }, select: { id: true, status: true, writingEndsAt: true, uploadDeadlineAt: true, submittedAt: true, result: { select: { id: true } } } } }, orderBy: [{ scheduledStartAt: 'asc' }, { createdAt: 'desc' }] });
   const now = new Date();
   res.json({ serverNow: now.toISOString(), papers: papers.map((paper) => {
@@ -217,12 +228,10 @@ router.get('/papers', authenticate, async (req, res) => {
 
 router.get('/attempts', authenticate, async (req, res) => {
   const attempts = await prisma.boardExamAttempt.findMany({ where: { userId: userId(req), paper: { board: boardFor(req) } }, include: { paper: { include: { subject: true } }, answerSheet: true, result: true }, orderBy: { updatedAt: 'desc' } });
-  if (boardFor(req) === 'CBSE_CLASS_10') return res.json({ attempts: attempts.map((a) => ({ ...a, status: attemptStatus(a), uploadedPageCount: a.answerSheet?.pageCount || 0 })) });
   res.json({ attempts: attempts.map((a) => ({ ...a, paper: serializeStudentPaper(a.paper), status: attemptStatus(a), uploadedPageCount: a.answerSheet?.pageCount || 0 })) });
 });
 
 router.post('/papers/:paperId/register', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Scheduled registration is only available for the UP Board live-examination dashboard.' });
   if (!(await livePortalOrNull(req))) return void res.status(409).json({ error: 'This board written-practice portal is not currently available for registration.' });
   const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter(req) } });
   if (!paper) return res.status(404).json({ error: 'Published examination not found.' });
@@ -239,7 +248,7 @@ router.post('/papers/:paperId/start', authenticate, async (req, res) => {
   if (!(await livePortalOrNull(req))) return void res.status(409).json({ error: 'This board written-practice portal is not currently available for new attempts.' });
   let paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, ...paperVisibleFilter(req) } });
   if (!paper) return res.status(404).json({ error: 'Published paper not found.' });
-  if (boardFor(req) === 'UP_BOARD_CLASS_10') paper = await prisma.boardExamPaper.findUnique({ where: { id: paper.id }, include: { questions: { orderBy: { displayOrder: 'asc' } } } });
+  paper = await prisma.boardExamPaper.findUnique({ where: { id: paper.id }, include: { questions: { orderBy: { displayOrder: 'asc' } } } });
   if (!paper) return res.status(404).json({ error: 'Published paper not found.' });
   if (!(await canAccessPaper(req, paper))) return res.status(403).json({ error: 'This premium paper requires an active plan explicitly covering it.' });
   const now = new Date();
@@ -248,7 +257,7 @@ router.post('/papers/:paperId/start', authenticate, async (req, res) => {
   if (now > hardDeadline) return res.status(409).json({ error: 'The submission deadline has passed.' });
   let attempt = await prisma.boardExamAttempt.findUnique({ where: { paperId_userId: { paperId: paper.id, userId: userId(req) } }, include: { answerSheet: { include: { pages: { orderBy: { pageNumber: 'asc' } } } } } });
   if (!attempt && paper.entryClosedAt) return res.status(409).json({ error: 'New examination entries are closed. Existing attempts may continue until their deadline.' });
-  if (!attempt && boardFor(req) === 'UP_BOARD_CLASS_10' && paper.scheduledStartAt && paper.registrationRequired) {
+  if (!attempt && paper.scheduledStartAt && paper.registrationRequired) {
     const registration = await prisma.boardExamRegistration.findUnique({ where: { paperId_userId: { paperId: paper.id, userId: userId(req) } } });
     if (registration?.status !== 'CONFIRMED') return res.status(403).json({ error: 'Register for this scheduled examination before joining.' });
   }
@@ -457,45 +466,44 @@ function validatePaper(payload: any, board?: string) {
   const examinationMode = cleanText(payload.examinationMode || 'WRITTEN', 30).toUpperCase();
   const negativeMarkingEnabled = Boolean(payload.negativeMarkingEnabled);
   const negativeMarks = Math.max(0, Number(payload.negativeMarks || 0));
-  if (!['WRITTEN', 'WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) || !Number.isFinite(negativeMarks) || (examinationMode === 'ONLINE_MCQ' && board !== 'UP_BOARD_CLASS_10')) throw new Error('Invalid examination mode for this board or negative-marking value.');
+  if (!['WRITTEN', 'WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) || !Number.isFinite(negativeMarks)) throw new Error('Invalid examination mode or negative-marking value.');
   if (!Number.isFinite(readingTimeMinutes)) throw new Error('Reading time must be zero or a positive number of minutes.');
   if (!Number.isFinite(finalUploadWindowSeconds) || finalUploadWindowSeconds <= 0 || finalUploadWindowSeconds > durationMinutes * 60) throw new Error('Final PDF upload window must be positive and no longer than the examination duration.');
   if (scheduledStartAt && submissionDeadlineAt && submissionDeadlineAt <= scheduledStartAt) throw new Error('Submission deadline must be after the examination start.');
   if (registrationOpenAt && registrationCloseAt && registrationCloseAt <= registrationOpenAt) throw new Error('Registration close time must be after the opening time.');
   if (registrationOpenAt && scheduledStartAt && registrationOpenAt >= scheduledStartAt) throw new Error('Registration must open before the examination starts.');
   if (registrationCloseAt && scheduledStartAt && registrationCloseAt > scheduledStartAt) throw new Error('Registration must close by the examination start time.');
-  if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled UP Board MCQ examination.');
-  if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && submissionDeadlineAt && !scheduledStartAt) throw new Error('Examination start time is required when a UP Board MCQ deadline is set.');
-  if (board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('For UP Board live MCQ papers, submission deadline must equal start time plus the configured duration.');
-  const directEntryDefault = board === 'UP_BOARD_CLASS_10' && ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode);
+  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled MCQ examination.');
+  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && submissionDeadlineAt && !scheduledStartAt) throw new Error('Examination start time is required when an MCQ deadline is set.');
+  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('For live MCQ papers, submission deadline must equal start time plus the configured duration.');
+  const directEntryDefault = ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode);
   const registrationRequired = payload.registrationRequired === undefined ? !directEntryDefault : Boolean(payload.registrationRequired);
   return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes ?? 30)), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
 }
-function assertPublishable(data: any, questionPaperKey?: string | null, answerKeyKey?: string | null, questions: any[] = []) {
+function assertPublishable(data: any, board: BoardAssignment, questionPaperKey?: string | null, answerKeyKey?: string | null, questions: any[] = []) {
   if (data.status !== 'PUBLISHED') return;
   if (!questionPaperKey && !['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode)) throw new Error('Upload and validate a question-paper PDF before publishing this written examination.');
   if (!['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode)) return;
-  // UP Board Carbon/Science papers may use the administrator-reviewed answer
-  // rows as the approved key. Other boards retain the existing private-PDF
-  // requirement. This is deliberately scoped by the UP paper-code namespace.
-  if (!answerKeyKey && !String(data.paperCode || '').toUpperCase().startsWith('UP-')) throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
+  // This policy is based on the mounted board identity, never a mutable paper
+  // code. UP Board permits a fully reviewed manual key; CBSE retains its PDF
+  // key requirement in addition to the reviewed question rows.
+  if (!answerKeyKey && board !== 'UP_BOARD_CLASS_10') throw new Error('Upload and validate the private Answer Key PDF before publishing this MCQ examination.');
   const configuredMarks = questions.reduce((sum, question) => sum + Number(question.maximumMarks || 0), 0);
   if (!questions.length || Math.abs(configuredMarks - data.maximumMarks) > 0.001 || questions.some((q) => !['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()))) throw new Error('MCQ publication requires at least one reviewed question with valid A–D answers and question marks matching the maximum marks.');
   const numbers = questions.map((question) => Number(question.questionNumber));
   if (numbers.some((number, index) => number !== index + 1) || new Set(numbers).size !== numbers.length) throw new Error(`MCQ questions must be numbered uniquely and sequentially from 1 to ${questions.length}.`);
   if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(data.examinationMode) && questions.some((q) => !cleanText(q.title, 500) || !cleanText(q.optionA, 1000) || !cleanText(q.optionB, 1000) || !cleanText(q.optionC, 1000) || !cleanText(q.optionD, 1000))) throw new Error('Structured MCQ publication requires question text and all four options for every question.');
   if (data.examinationMode === 'WRITTEN_MCQ') {
-    if (String(data.paperCode || '').toUpperCase().startsWith('UP-')) requireStorageConfig();
+    if (board === 'UP_BOARD_CLASS_10') requireStorageConfig();
     else requireStorageConfig('s3');
   }
 }
 router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); if (data.status !== 'DRAFT') throw new Error('Create papers as drafts, then upload and publish them.'); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); const questions = Array.isArray(req.body.questions) ? req.body.questions : []; const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); const paper = await prisma.$transaction(async (tx) => { const created = await tx.boardExamPaper.create({ data: { ...data, board, createdBy: userId(req) } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: created.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); return tx.boardExamPaper.findUniqueOrThrow({ where: { id: created.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
-router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data: any = validatePaper(req.body, board); const existing = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); const subject = await prisma.boardSubject.findFirst({ where: { id: req.params.id, board } }); const actualSubject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !actualSubject) return res.status(404).json({ error: 'Board paper or subject not found.' }); if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationOpenAt')) data.registrationOpenAt = existing.registrationOpenAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationCloseAt')) data.registrationCloseAt = existing.registrationCloseAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationRequired')) data.registrationRequired = existing.registrationRequired; if (existing._count.attempts && JSON.stringify(data) !== JSON.stringify({ ...existing, instructions: existing.instructions })) throw new Error('An examination with attempts cannot be silently edited. Archive it and create a replacement paper.'); const questions = Array.isArray(req.body.questions) ? req.body.questions : existing.questions; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } assertPublishable(data, existing.questionPaperKey, existing.answerKeyKey, questions); const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (Array.isArray(req.body.questions)) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); } return tx.boardExamPaper.findUniqueOrThrow({ where: { id: updated.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
+router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data: any = validatePaper(req.body, board); const existing = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); const actualSubject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !actualSubject) return res.status(404).json({ error: 'Board paper or subject not found.' }); if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationOpenAt')) data.registrationOpenAt = existing.registrationOpenAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationCloseAt')) data.registrationCloseAt = existing.registrationCloseAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationRequired')) data.registrationRequired = existing.registrationRequired; if (existing._count.attempts && JSON.stringify(data) !== JSON.stringify({ ...existing, instructions: existing.instructions })) throw new Error('An examination with attempts cannot be silently edited. Archive it and create a replacement paper.'); const questions = Array.isArray(req.body.questions) ? req.body.questions : existing.questions; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } assertPublishable(data, board, existing.questionPaperKey, existing.answerKeyKey, questions); const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (Array.isArray(req.body.questions)) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); } return tx.boardExamPaper.findUniqueOrThrow({ where: { id: updated.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
 
 router.post('/admin/papers/:id/launch-now', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {
     const board = boardFor(req);
-    if (board !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Launch Now is available only for UP Board Class 10.' });
     const existing = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, subject: true, _count: { select: { attempts: true } } } });
     if (!existing) return res.status(404).json({ error: 'Board paper not found.' });
     const now = new Date();
@@ -505,7 +513,7 @@ router.post('/admin/papers/:id/launch-now', authenticate, requireRole(['ADMIN'])
     if (existing.status === 'ARCHIVED') return res.status(409).json({ error: 'Restore the archived examination to Draft before launching it.' });
     const deadline = new Date(now.getTime() + existing.durationMinutes * 60_000);
     const data = { ...existing, status: 'PUBLISHED', scheduledStartAt: now, submissionDeadlineAt: deadline };
-    assertPublishable(data, existing.questionPaperKey, existing.answerKeyKey, existing.questions);
+    assertPublishable(data, board, existing.questionPaperKey, existing.answerKeyKey, existing.questions);
     const launched = await prisma.boardExamPaper.update({ where: { id: existing.id }, data: { status: 'PUBLISHED', scheduledStartAt: now, submissionDeadlineAt: deadline, registrationRequired: false, entryClosedAt: null } });
     res.json({ paper: serializePaper({ ...launched, subject: existing.subject, questions: existing.questions, _count: existing._count }), launchedAt: now });
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to launch examination.' }); }
@@ -514,7 +522,6 @@ router.post('/admin/papers/:id/launch-now', authenticate, requireRole(['ADMIN'])
 router.post('/admin/papers/:id/stop-live', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {
     const board = boardFor(req);
-    if (board !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Stop Live is available only for UP Board Class 10.' });
     const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true, registrations: { where: { status: 'CONFIRMED' } } } }, attempts: { select: { status: true, submittedAt: true } } } });
     if (!paper) return res.status(404).json({ error: 'Board paper not found.' });
     if (paper.status !== 'PUBLISHED') return res.status(409).json({ error: 'Only a published examination can be stopped.' });

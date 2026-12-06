@@ -2305,8 +2305,6 @@ export const CDP_BANK_PART1: RawBankQuestion[] = [
     'The secular trend reflects generational shifts toward greater average stature and earlier onset of puberty driven by better nutrition and public health.',
     'HARD'
   ),
-];
-
   // =========================================================================
   // 2. बाल विकास की अवस्थाएँ व सिद्धांत — Part B (45 more items)
   // =========================================================================

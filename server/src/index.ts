@@ -20,11 +20,24 @@ import { prisma } from './prisma';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+const configuredOrigins = [
+  process.env.PUBLIC_APP_URL,
+  process.env.CLIENT_URL,
+  ...(process.env.CORS_ORIGINS || '').split(','),
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+].map((origin) => String(origin || '').trim().replace(/\/$/, '')).filter(Boolean);
 
 // Security & Middlewares
 app.use(
   cors({
-    origin: true,
+    origin(origin, callback) {
+      // Browser-less clients (Render health checks, mobile apps and server to
+      // server calls) do not send Origin. Browser origins are explicit so the
+      // credentialed API is not reflected to arbitrary sites.
+      if (!origin || configuredOrigins.includes(origin.replace(/\/$/, ''))) return callback(null, true);
+      return callback(new Error('CORS origin is not allowed'));
+    },
     credentials: true,
   })
 );
@@ -46,14 +59,19 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 });
 
 // Health check endpoint
-app.get('/health', (_req: Request, res: Response) => {
-  res.json({
+app.get('/health', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
     status: 'healthy',
     service: 'All in One AI Engine',
     timestamp: new Date().toISOString(),
     version: '1.0.0',
     environment: process.env.NODE_ENV || 'development',
-  });
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // API Routes
@@ -82,8 +100,11 @@ app.use((_req: Request, res: Response) => {
 // Global Error Handler
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error('Unhandled server error:', err);
+  if (res.headersSent) return;
+  const isCors = err?.message === 'CORS origin is not allowed';
+  const isDatabase = /prisma|database|connection/i.test(String(err?.message || ''));
   res.status(500).json({
-    error: 'Internal Server Error',
+    error: isCors ? 'CORS origin is not allowed' : isDatabase ? 'Database connection is unavailable' : 'Internal Server Error',
     message: process.env.NODE_ENV === 'development' ? err.message : undefined,
   });
 });

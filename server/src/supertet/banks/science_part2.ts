@@ -1566,7 +1566,6 @@ export const SCIENCE_BANK_PART2: RawBankQuestion[] = [
     'Human epidermis consists of stratified squamous keratinized epithelium arranged in multiple layers to prevent wear, tear, and water loss.',
     'MEDIUM'
   ),
-];
   // Completing Section 1 to 95 Qs (6 more Qs)
   q(
     'कोशिका एवं कोशिकांग',
@@ -2719,7 +2718,7 @@ export const SCIENCE_BANK_PART2: RawBankQuestion[] = [
     'बाएँ निलय को महाधमनी के माध्यम से पूरे शरीर (सिर से पैर तक) में उच्च दाब से रक्त पंप करना होता है, इसलिए इसकी भित्ति दाएँ निलय से लगभग तीन गुना मोटी होती है।',
     'The left ventricle pumps oxygenated blood through the aorta to the entire body against high systemic resistance, hence its wall is thickest.',
     'MEDIUM'
-  ),,
+  ),
   // Section 2 Part B: Remaining Circulatory (2), Excretory (18), Nervous & Skeletal (27), Endocrine (25) = 72 Qs
   q(
     'रक्त परिसंचरण तंत्र',
@@ -3785,7 +3784,7 @@ export const SCIENCE_BANK_PART2: RawBankQuestion[] = [
     'अधिवृक्क वल्कुट से स्रावित कॉर्टिसोल प्रमुख ग्लूकोकॉर्टिकॉइड है जो कार्बोहाइड्रेट उपापचय, प्रतिरक्षा दमन तथा सूजन-रोधी अभिक्रियाओं में भाग लेता है।',
     'Cortisol, the primary glucocorticoid from the adrenal cortex, promotes gluconeogenesis, modulates stress responses, and suppresses inflammation.',
     'MEDIUM'
-  ),,
+  ),
   // SECTION 3: स्वास्थ्य, पोषण, विटामिन एवं रोग (110 Qs — Part A: 55 Qs)
   // =========================================================================
   q(
@@ -4616,7 +4615,7 @@ export const SCIENCE_BANK_PART2: RawBankQuestion[] = [
     'यकृत में लगभग 60 mg ट्रिप्टोफैन से 1 mg नियासिन बन सकता है; मक्का में ट्रिप्टोफैन कम होने से केवल मक्का खाने वालों में पेलाग्रा होता था।',
     'Roughly 60 mg of dietary tryptophan can be converted into 1 mg of niacin in the liver; low tryptophan in maize contributed to historical pellagra outbreaks.',
     'HARD'
-  ),,
+  ),
   // Section 3 Part B: Hygiene & Human Diseases, Vaccines (55 Qs)
   q(
     'मानव रोग एवं टीके',
