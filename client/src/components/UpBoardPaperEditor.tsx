@@ -461,19 +461,21 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
         : await api.importBoardPaperQuestionsFromPdf(portal, targetPaper.id);
       if (!result.questions?.length) throw new Error(result.warning || 'No numbered questions were detected in this PDF. This may be a scanned document; use an OCR/text PDF or enter the questions manually.');
       let imported: any[] = [];
-      updateForm((old: any) => {
-        // Re-importing a question PDF must never erase already reviewed
-        // answers. The extraction output remains a draft for the text/options.
-        const reviewedByNumber = new Map<string, any>(old.questions.map((question: any) => [String(question.questionNumber), question] as [string, any]));
-        imported = result.questions.map((question: any) => {
-            const reviewed = reviewedByNumber.get(String(question.questionNumber));
-            return reviewed?.correctOption ? { ...question, correctOption: reviewed.correctOption, markingGuidance: reviewed.markingGuidance || question.markingGuidance } : question;
-          });
-        return { ...old, questions: imported };
+      // Re-importing a question PDF must never erase already reviewed answers.
+      // Update the ref and state together so a queued Answer Key upload can be
+      // mapped immediately after question extraction, without a stale render.
+      const reviewedByNumber = new Map<string, any>((formRef.current.questions || []).map((question: any) => [String(question.questionNumber), question] as [string, any]));
+      imported = result.questions.map((question: any) => {
+        const reviewed = reviewedByNumber.get(String(question.questionNumber));
+        return reviewed?.correctOption ? { ...question, correctOption: reviewed.correctOption, markingGuidance: reviewed.markingGuidance || question.markingGuidance } : question;
       });
+      const nextForm = { ...formRef.current, questions: imported };
+      formRef.current = nextForm;
+      setForm(nextForm);
       const optionCount = imported.reduce((total: number, question: any) => total + ['optionA', 'optionB', 'optionC', 'optionD'].filter((field) => Boolean(question[field])).length, 0);
       const reviewCount = imported.filter((question: any) => !question.title || ['optionA', 'optionB', 'optionC', 'optionD'].some((field) => !question[field])).length;
       setNotice(`Extracted ${imported.length} question(s) and ${optionCount} option(s). ${reviewCount ? `${reviewCount} question(s) require review.` : 'Review and save the imported questions.'}`);
+      if (targetPaper.answerKeyAvailable) await importAnswersFromPdf(undefined, targetPaper);
       return true;
     } catch (cause: any) { setError(cause.message || 'Question extraction failed.'); return false; } finally { extracting.current.delete(key); setBusy(false); }
   };
