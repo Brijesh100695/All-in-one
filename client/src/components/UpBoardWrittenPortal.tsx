@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CalendarDays, Camera, CheckCircle2, ChevronLeft, Clock3, FileText, ImagePlus, Loader2, Lock, RotateCw, Trash2, UploadCloud, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, getStoredToken } from '../api';
+import { BoardLiveCamera } from './BoardLiveCamera';
 
 type Props = { publicOnly?: boolean; onLogin?: () => void; portal?: 'up-board-class-10' | 'cbse-class-10' };
 const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif';
@@ -19,9 +20,12 @@ export function UpBoardWrittenPortal({ publicOnly = false, onLogin, portal = 'up
   const start = async (paper: any) => { if (publicOnly) return onLogin?.(); try { setError(''); setBusyPaperId(paper.id); const response = await api.startBoardPaper(portal, paper.id); setSelected(paper); setSession(response); } catch (e: any) { setError(e.message); } finally { setBusyPaperId(''); } };
   const register = async (paper: any) => { if (publicOnly) return onLogin?.(); try { setError(''); setBusyPaperId(paper.id); await api.registerBoardPaper(portal, paper.id); await refresh(); } catch (e: any) { setError(e.message); } finally { setBusyPaperId(''); } };
   const viewResult = async (paper: any) => { try { setError(''); setBusyPaperId(paper.id); const response = await api.getBoardResult(portal, paper.attempt.id); setResult({ paper, ...response }); } catch (e: any) { setError(e.message); } finally { setBusyPaperId(''); } };
-  if (session) return session.paper?.examinationMode === 'ONLINE_MCQ'
-    ? <OnlineMcqSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />
-    : <WrittenSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />;
+  if (session) return <>
+    {portal === 'up-board-class-10' && Boolean(session.paper?.cameraMonitoringEnabled) && !session.attempt?.submittedAt && <div className="fixed bottom-4 right-4 z-50 w-64 max-w-[calc(100vw-2rem)] shadow-xl"><BoardLiveCamera portal={portal} attemptId={session.attempt.id} enabled /></div>}
+    {session.paper?.examinationMode === 'ONLINE_MCQ'
+      ? <OnlineMcqSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />
+      : <WrittenSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />}
+  </>;
   const visiblePapers = publicOnly ? data?.papers || [] : filter ? papers.filter((paper) => paper.paperType === filter) : papers;
   // `/papers` is already restricted by the backend to published papers. The
   // student response deliberately replaces the publication status with the

@@ -6,6 +6,7 @@ import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../board-portal';
 import { MAX_FILE_BYTES, pdfType, requireStorageConfig, presignObject, inspectObject, uploadBuffer, downloadBuffer, storageKeyForUpload, storageKeyMatchesPrefix, storageStatus } from '../services/board-storage';
+import { cameraIceServers, closeCameraSession, createCameraSession, findCameraSession, listCameraSessions, setCameraAnswer, updateCameraStatus } from '../services/board-camera';
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
@@ -497,6 +498,91 @@ router.get('/attempts/:attemptId/result', authenticate, async (req, res) => {
   res.json({ attempt: safeAttempt, result: attempt.result, evaluation: safeEvaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
 });
 
+// --------------------- UP BOARD LIVE CAMERA (EPHEMERAL) --------------------
+// Only the UP Board mount exposes these endpoints.  SDP is short-lived
+// signalling metadata; camera media flows directly between browsers and is
+// never recorded, uploaded, or written to PostgreSQL.
+router.get('/attempts/:attemptId/camera/config', authenticate, async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10' } }, include: { paper: { select: { cameraMonitoringEnabled: true } } } });
+  if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
+  res.json({ enabled: attempt.paper.cameraMonitoringEnabled, iceServers: cameraIceServers(), serverNow: new Date().toISOString() });
+});
+
+router.post('/attempts/:attemptId/camera/session', authenticate, async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10' } }, include: { paper: true } });
+  if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
+  if (!attempt.paper.cameraMonitoringEnabled) return res.status(409).json({ error: 'Live camera monitoring is not enabled for this examination.' });
+  if (attempt.submittedAt || new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The authorised examination session has ended.' });
+  const offer = typeof req.body?.offer === 'string' ? req.body.offer.trim().slice(0, 250000) : '';
+  if (!offer || !/^v=0\s/m.test(offer)) return res.status(400).json({ error: 'A valid WebRTC camera offer is required.' });
+  const session = createCameraSession({ paperId: attempt.paperId, attemptId: attempt.id, studentId: userId(req), offer });
+  res.status(201).json({ sessionId: session.id, status: session.status, iceServers: cameraIceServers(), expiresAt: new Date(new Date(session.lastSeenAt).getTime() + 15 * 60_000).toISOString() });
+});
+
+router.get('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const session = findCameraSession(req.params.sessionId);
+  if (!session || session.attemptId !== req.params.attemptId || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10', cameraMonitoringEnabled: true } }, select: { submittedAt: true, uploadDeadlineAt: true } });
+  if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
+  if (attempt.submittedAt || new Date() > attempt.uploadDeadlineAt) { closeCameraSession(session.id); return res.status(409).json({ error: 'The authorised examination session has ended.' }); }
+  updateCameraStatus(session.id, session.status === 'ANSWERED' || session.status === 'CONNECTED' ? session.status : 'WAITING_FOR_ADMIN');
+  res.json({ sessionId: session.id, answer: session.answer, status: session.status, iceServers: cameraIceServers(), serverNow: new Date().toISOString() });
+});
+
+router.patch('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const session = findCameraSession(req.params.sessionId);
+  if (!session || session.attemptId !== req.params.attemptId || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  const requested = String(req.body?.status || '').toUpperCase();
+  const status = ['CONNECTED', 'DISCONNECTED', 'CLOSED'].includes(requested) ? requested as any : 'CONNECTED';
+  const updated = status === 'CLOSED' ? closeCameraSession(session.id) : updateCameraStatus(session.id, status);
+  res.json({ sessionId: session.id, status: updated?.status || 'CLOSED' });
+});
+
+router.delete('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const session = findCameraSession(req.params.sessionId);
+  if (!session || session.attemptId !== req.params.attemptId || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  closeCameraSession(session.id);
+  res.json({ closed: true });
+});
+
+router.get('/admin/papers/:paperId/camera/sessions', authenticate, requireRole(staffRoles), async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.paperId, board: 'UP_BOARD_CLASS_10' }, include: { attempts: { include: { user: { select: { id: true, name: true, email: true, studentId: true } } }, orderBy: { startedAt: 'asc' } }, _count: { select: { registrations: { where: { status: 'CONFIRMED' } }, questions: true } } } });
+  if (!paper) return res.status(404).json({ error: 'UP Board examination not found.' });
+  const now = new Date();
+  const sessions = listCameraSessions(paper.id);
+  const byAttempt = new Map(sessions.map((session) => [session.attemptId, session]));
+  const students = paper.attempts.map((attempt: any) => {
+    const camera = byAttempt.get(attempt.id);
+    const submitted = Boolean(attempt.submittedAt);
+    const expired = !submitted && now > attempt.uploadDeadlineAt;
+    let cameraStatus = submitted || expired ? 'OFF' : camera?.status === 'CONNECTED' ? 'ON' : camera?.status === 'DISCONNECTED' ? 'OFF' : camera ? 'CONNECTING' : 'OFF';
+    let connectionStatus = submitted || expired ? 'ENDED' : camera?.status || 'DISCONNECTED';
+    let answered = 0;
+    if (attempt.answersJson) { try { answered = Object.keys(JSON.parse(attempt.answersJson) || {}).length; } catch { answered = 0; } }
+    return { attemptId: attempt.id, studentId: attempt.user.studentId || attempt.user.email, studentName: attempt.user.name, email: attempt.user.email, cameraSessionId: camera?.id || null, offer: camera?.offer || null, cameraStatus, connectionStatus, startedAt: attempt.startedAt, submittedAt: attempt.submittedAt, examinationStatus: submitted ? 'SUBMITTED' : expired ? 'EXPIRED' : 'IN_PROGRESS', answeredQuestions: answered, totalQuestions: paper.examinationMode === 'ONLINE_MCQ' ? paper._count.questions : null, lastSeenAt: camera?.lastSeenAt || null };
+  });
+  const active = students.filter((student) => student.examinationStatus === 'IN_PROGRESS');
+  res.json({ paperId: paper.id, title: paper.title, examinationMode: paper.examinationMode, cameraMonitoringEnabled: paper.cameraMonitoringEnabled, scheduledStartAt: paper.scheduledStartAt, submissionDeadlineAt: paper.submissionDeadlineAt, serverNow: now.toISOString(), stats: { registered: paper._count.registrations, takingExam: active.length, cameraOn: active.filter((student) => student.cameraStatus === 'ON').length, cameraOff: active.filter((student) => student.cameraStatus !== 'ON').length, submitted: students.filter((student) => student.examinationStatus === 'SUBMITTED').length }, students, iceServers: cameraIceServers() });
+});
+
+router.post('/admin/camera/sessions/:sessionId/answer', authenticate, requireRole(staffRoles), async (req, res) => {
+  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const session = findCameraSession(req.params.sessionId);
+  if (!session) return res.status(404).json({ error: 'Camera session has expired.' });
+  const paper = await prisma.boardExamPaper.findFirst({ where: { id: session.paperId, board: 'UP_BOARD_CLASS_10', cameraMonitoringEnabled: true } });
+  if (!paper) return res.status(404).json({ error: 'Camera monitoring is not enabled for this examination.' });
+  const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim().slice(0, 250000) : '';
+  if (!answer || !/^v=0\s/m.test(answer)) return res.status(400).json({ error: 'A valid WebRTC camera answer is required.' });
+  const updated = setCameraAnswer(session.id, answer);
+  res.json({ sessionId: session.id, status: updated?.status || 'ANSWERED' });
+});
+
 // ------------------------- ADMINISTRATION ----------------------------------
 router.get('/admin/overview', authenticate, requireRole(staffRoles), async (_req, res) => {
   const board = boardFor(_req);
@@ -539,7 +625,7 @@ function validatePaper(payload: any, board?: string) {
   if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('For live MCQ papers, submission deadline must equal start time plus the configured duration.');
   const directEntryDefault = ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode);
   const registrationRequired = payload.registrationRequired === undefined ? !directEntryDefault : Boolean(payload.registrationRequired);
-  return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes ?? 30)), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
+  return { subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, cameraMonitoringEnabled: board === 'UP_BOARD_CLASS_10' && Boolean(payload.cameraMonitoringEnabled), uploadGraceMinutes: Math.max(0, Number(payload.uploadGraceMinutes ?? 30)), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
 }
 function assertPublishable(data: any, board: BoardAssignment, questionPaperKey?: string | null, answerKeyKey?: string | null, questions: any[] = []) {
   if (data.status !== 'PUBLISHED') return;

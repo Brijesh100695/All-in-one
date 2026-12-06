@@ -56,3 +56,9 @@ services:
         value: 15728640
       - key: BOARD_MAX_PAGES
         value: 40
+      # Optional JSON RTCIceServer list. Configure a TURN provider for
+      # students behind symmetric NAT; the backend falls back to public STUN.
+      - key: BOARD_CAMERA_ICE_SERVERS
+        sync: false
+      - key: BOARD_CAMERA_SESSION_TTL_MS
+        value: 900000

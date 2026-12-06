@@ -1155,6 +1155,11 @@ export const api = {
   // student clicks Submit; the server validates and persists this snapshot in
   // the same transaction as the final result.
   submitBoardAttempt: (portal: string, attemptId: string, answers?: Record<string, string>) => request<any>(`/${portal}/attempts/${attemptId}/submit`, { method: 'POST', ...(answers ? { body: JSON.stringify({ answers }) } : {}) }),
+  createBoardCameraSession: (portal: string, attemptId: string, offer: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session`, { method: 'POST', body: JSON.stringify({ offer }) }),
+  getBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`),
+  updateBoardCameraSession: (portal: string, attemptId: string, sessionId: string, status: 'CONNECTED' | 'DISCONNECTED' | 'CLOSED') => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  closeBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'DELETE' }),
+  getBoardCameraConfig: (portal: string, attemptId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/config`),
   getBoardPageUrl: (portal: string, attemptId: string, pageId: string) => request<any>(`/${portal}/attempts/${attemptId}/file/${pageId}`),
   getBoardResult: (portal: string, attemptId: string) => request<any>(`/${portal}/attempts/${attemptId}/result`),
   getBoardAdminOverview: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/overview`),
@@ -1201,6 +1206,8 @@ export const api = {
   }),
   getBoardPaperAssetUrl: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME') => request<any>(`/${portal}/admin/papers/${id}/assets/${kind}`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  getUpBoardCameraSessions: (paperId: string) => request<any>(`/up-board-class-10/admin/papers/${paperId}/camera/sessions`),
+  answerUpBoardCameraSession: (sessionId: string, answer: string) => request<any>(`/up-board-class-10/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),
   saveBoardEvaluation: (portal: string, attemptId: string, data: any) => request<any>(`/${portal}/admin/submissions/${attemptId}/evaluation`, { method: 'POST', body: JSON.stringify(data) }),
   uploadBoardCheckedCopy: (portal: string, attemptId: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {

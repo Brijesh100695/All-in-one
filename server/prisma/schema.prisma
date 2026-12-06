@@ -503,6 +503,7 @@ model BoardExamPaper {
   registrationOpenAt   DateTime?
   registrationCloseAt  DateTime?
   registrationRequired Boolean            @default(true)
+  cameraMonitoringEnabled Boolean          @default(false)
   entryClosedAt        DateTime?
   uploadGraceMinutes   Int                @default(30)
   finalUploadWindowSeconds Int              @default(120)
