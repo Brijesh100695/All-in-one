@@ -72,6 +72,22 @@ export const App: React.FC = () => {
   const [notification, setNotification] = useState<string | null>(null);
   const [initializing, setInitializing] = useState<boolean>(true);
 
+  // Protected admin/student requests clear stale credentials centrally. Keep
+  // the React session in sync as well; otherwise AdminPortal remains visible
+  // and its auto-refresh requests repeat "Missing Bearer token" forever.
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setCurrentUser(null);
+      setActiveTestId(null);
+      setSubmittedAttemptId(null);
+      if (window.location.hash.toLowerCase().includes('admin') || window.location.pathname.toLowerCase().includes('admin')) {
+        setActiveTab('control-center');
+      }
+    };
+    window.addEventListener('auth-session-expired', handleSessionExpired);
+    return () => window.removeEventListener('auth-session-expired', handleSessionExpired);
+  }, []);
+
   // Modals state
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');

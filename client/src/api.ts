@@ -83,15 +83,21 @@ export function subscribeToPlanCatalogUpdates(onUpdate: () => void): () => void 
 }
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem('examverse_token');
+  // Keep compatibility with older sessions that stored the JWT under
+  // `token`. Admin and board XHR requests must use the same source of truth;
+  // otherwise the UI can be authenticated while protected API calls are sent
+  // without an Authorization header.
+  return localStorage.getItem('examverse_token') || localStorage.getItem('token');
 }
 
 export function setStoredToken(token: string): void {
   localStorage.setItem('examverse_token', token);
+  localStorage.setItem('token', token);
 }
 
 export function removeStoredToken(): void {
   localStorage.removeItem('examverse_token');
+  localStorage.removeItem('token');
 }
 
 const waitBeforeRetry = (milliseconds: number): Promise<void> =>
@@ -157,6 +163,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
   if (response.status === 401 && !isAuthEndpoint) {
     removeStoredToken();
     localStorage.removeItem('examverse_user');
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth-session-expired'));
   }
 
   const responseText = await response.text();
