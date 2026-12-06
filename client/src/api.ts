@@ -1150,7 +1150,11 @@ export const api = {
   completeBoardPage: (portal: string, attemptId: string, file: File, storageKey: string) => request<any>(`/${portal}/attempts/${attemptId}/pages`, { method: 'POST', body: JSON.stringify({ filename: file.name, contentType: file.type, byteSize: file.size, storageKey }) }),
   updateBoardPages: (portal: string, attemptId: string, pages: any[]) => request<any>(`/${portal}/attempts/${attemptId}/pages`, { method: 'PATCH', body: JSON.stringify({ pages }) }),
   deleteBoardPage: (portal: string, attemptId: string, pageId: string) => request<any>(`/${portal}/attempts/${attemptId}/pages/${pageId}`, { method: 'DELETE' }),
-  submitBoardAttempt: (portal: string, attemptId: string) => request<any>(`/${portal}/attempts/${attemptId}/submit`, { method: 'POST' }),
+  // Include the current client snapshot on final submission.  This closes the
+  // small but real race where the last autosave is still in flight when the
+  // student clicks Submit; the server validates and persists this snapshot in
+  // the same transaction as the final result.
+  submitBoardAttempt: (portal: string, attemptId: string, answers?: Record<string, string>) => request<any>(`/${portal}/attempts/${attemptId}/submit`, { method: 'POST', ...(answers ? { body: JSON.stringify({ answers }) } : {}) }),
   getBoardPageUrl: (portal: string, attemptId: string, pageId: string) => request<any>(`/${portal}/attempts/${attemptId}/file/${pageId}`),
   getBoardResult: (portal: string, attemptId: string) => request<any>(`/${portal}/attempts/${attemptId}/result`),
   getBoardAdminOverview: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/overview`),

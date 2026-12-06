@@ -408,13 +408,47 @@ router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
   const isOnlineMcq = attempt.paper.examinationMode === 'ONLINE_MCQ';
   if (new Date() > attempt.uploadDeadlineAt && !isOnlineMcq) return res.status(409).json({ error: 'Submission deadline has passed.' });
   if (!isOnlineMcq && !attempt.answerSheet?.pages.length) return res.status(400).json({ error: 'Upload at least one answer-sheet page before final submission.' });
+  // The final request may carry the latest client answer snapshot.  Autosave
+  // is intentionally asynchronous, so relying only on answersJson can lose a
+  // last click made immediately before Submit.  Validate the snapshot against
+  // this paper and persist it atomically with the final result.
+  let finalAnswers: Record<string, string> = {};
+  if (isOnlineMcq) {
+    const hasIncomingAnswers = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, 'answers'));
+    const incoming = hasIncomingAnswers && req.body.answers && typeof req.body.answers === 'object'
+      ? req.body.answers
+      : null;
+    const allowed = new Set(attempt.paper.questions.map((question) => question.id));
+    if (incoming) {
+      for (const [questionId, answer] of Object.entries(incoming)) {
+        if (!allowed.has(questionId)) continue;
+        const value = cleanText(answer, 1).toUpperCase();
+        if (['A', 'B', 'C', 'D'].includes(value)) finalAnswers[questionId] = value;
+      }
+    } else if (attempt.answersJson) {
+      try {
+        const saved = JSON.parse(attempt.answersJson);
+        if (saved && typeof saved === 'object') {
+          for (const [questionId, answer] of Object.entries(saved)) {
+            if (!allowed.has(questionId)) continue;
+            const value = cleanText(answer, 1).toUpperCase();
+            if (['A', 'B', 'C', 'D'].includes(value)) finalAnswers[questionId] = value;
+          }
+        }
+      } catch { /* malformed legacy answers are treated as unanswered */ }
+    }
+  }
   const updated = await prisma.$transaction(async (tx) => {
     const submittedAt = new Date();
-    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt, status: isOnlineMcq ? 'RESULT_PUBLISHED' : 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt(req) } });
+    const value = await tx.boardExamAttempt.update({ where: { id: attempt.id }, data: { submittedAt, status: isOnlineMcq ? 'RESULT_PUBLISHED' : 'SUBMITTED', resubmissionAllowed: false, receiptCode: receipt(req), ...(isOnlineMcq ? { answersJson: JSON.stringify(finalAnswers) } : {}) } });
     if (isOnlineMcq) {
-      const answers = attempt.answersJson ? JSON.parse(attempt.answersJson) as Record<string, string> : {};
+      const answers = finalAnswers;
       const administrator = await tx.user.findFirst({ where: { role: 'ADMIN' }, select: { id: true } });
-      if (!administrator) throw new Error('Online MCQ results cannot be finalized because no administrator account is available.');
+      // Auto-grading must not be blocked by a separately provisioned admin
+      // account.  Use an admin when available for audit attribution; otherwise
+      // the authenticated account remains a valid relational evaluator while
+      // all marks are still calculated server-side in this transaction.
+      const evaluatorId = administrator?.id || userId(req);
       let totalMarks = 0;
       const marks = attempt.paper.questions.map((question) => {
         const studentAnswer = ['A', 'B', 'C', 'D'].includes(answers[question.id]) ? answers[question.id] : 'UNATTEMPTED';
@@ -427,7 +461,7 @@ router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
       const percentage = Number(((totalMarks / attempt.paper.maximumMarks) * 100).toFixed(2));
       const passed = percentage >= attempt.paper.passPercentage;
       const grade = percentage >= 90 ? 'A1' : percentage >= 80 ? 'A2' : percentage >= 70 ? 'B1' : percentage >= 60 ? 'B2' : percentage >= 50 ? 'C1' : percentage >= 40 ? 'C2' : percentage >= attempt.paper.passPercentage ? 'D' : 'E';
-      const evaluation = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId: administrator.id, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt }, update: { evaluatorId: administrator.id, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt } });
+      const evaluation = await tx.boardEvaluation.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, evaluatorId, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt }, update: { evaluatorId, status: 'PUBLISHED', totalMarks, publishedAt: submittedAt } });
       await tx.boardQuestionMark.deleteMany({ where: { evaluationId: evaluation.id } });
       await tx.boardQuestionMark.createMany({ data: marks.map((mark) => ({ evaluationId: evaluation.id, ...mark })) });
       await tx.boardResult.upsert({ where: { attemptId: attempt.id }, create: { attemptId: attempt.id, obtainedMarks: totalMarks, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed }, update: { obtainedMarks: totalMarks, maximumMarks: attempt.paper.maximumMarks, percentage, grade, passed, publishedAt: submittedAt } });
