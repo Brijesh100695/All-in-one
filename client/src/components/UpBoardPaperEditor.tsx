@@ -303,8 +303,8 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
           // Structured MCQ extraction is local/admin-side and must not be
           // blocked by optional private storage being unavailable. The PDF is
           // still reported as an upload failure and can be retried separately.
-          if (!outcome.success && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, uploadPaper);
-          if (!outcome.success && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, uploadPaper);
+          if (!outcome.success && !outcome.extractionCompleted && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, uploadPaper);
+          if (!outcome.success && !outcome.extractionCompleted && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, uploadPaper);
         }
         setNotice(allUploadsSucceeded
           ? `Draft saved: ${result.paper.paperCode} · ID ${result.paper.id}. Selected PDFs were uploaded and verified.`
@@ -327,22 +327,26 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     if (String.fromCharCode(...signature) !== '%PDF') throw new Error('The file does not have a valid PDF signature.');
   };
 
-  const upload = async (kind: AssetKind, file?: File, targetPaper = paperRef.current): Promise<{ success: boolean; paper?: any; extractionFailed?: boolean }> => {
+  const upload = async (kind: AssetKind, file?: File, targetPaper = paperRef.current): Promise<{ success: boolean; paper?: any; extractionFailed?: boolean; extractionCompleted?: boolean }> => {
     if (!file || !targetPaper) return { success: false };
     if (uploadPromises.current[kind]) return uploadPromises.current[kind]!;
+    let extractionFailed = false;
+    let extractionCompleted = false;
     const task = (async () => {
       try {
         setRetryFiles((old) => ({ ...old, [kind]: file }));
         await validatePdf(file);
         setProgress((old) => ({ ...old, [kind]: 0 }));
         setError('');
+        // Parse the administrator's local file before contacting private
+        // storage. A slow/misconfigured Cloudinary service must not prevent the
+        // number-wise MCQ editor from being populated immediately.
+        if (kind === 'QUESTION_PAPER') { extractionCompleted = await importQuestionsFromPdf(file, targetPaper); extractionFailed = !extractionCompleted; }
         const complete = await api.uploadBoardPaperAsset(portal, targetPaper.id, kind, file, (percent) => setProgress((old) => ({ ...old, [kind]: percent })));
         const savedPaper = applyPersistedPaper({ ...targetPaper, ...complete.paper });
         setQueuedFiles((old) => { const { [kind]: _uploaded, ...rest } = old; return rest; });
         setProgress((old) => ({ ...old, [kind]: 80 }));
-        let extractionFailed = false;
-        if (kind === 'QUESTION_PAPER') extractionFailed = !(await importQuestionsFromPdf(file, savedPaper));
-        if (kind === 'ANSWER_KEY') extractionFailed = !(await importAnswersFromPdf(file, savedPaper));
+        if (kind === 'ANSWER_KEY') { extractionCompleted = await importAnswersFromPdf(file, savedPaper); extractionFailed = !extractionCompleted; }
         setProgress((old) => ({ ...old, [kind]: 100 }));
         setNotice(extractionFailed
           ? `${assetLabels[kind]} uploaded and verified, but text extraction needs manual review. The PDF remains available and the editable fields were preserved.`
@@ -352,7 +356,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       } catch (cause: any) {
         setProgress((old) => ({ ...old, [kind]: 0 }));
         setError(cause.message || 'Upload failed. Retry the selected file.');
-        return { success: false };
+        return { success: false, extractionFailed, extractionCompleted };
       }
     })();
     uploadPromises.current[kind] = task;
@@ -369,8 +373,8 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       if (kind === 'ANSWER_KEY' && uploadPromises.current.QUESTION_PAPER) await uploadPromises.current.QUESTION_PAPER;
       const target = await ensureDraftForUpload();
       const outcome = await upload(kind, file, target);
-      if (!outcome.success && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, target);
-      if (!outcome.success && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, target);
+      if (!outcome.success && !outcome.extractionCompleted && kind === 'QUESTION_PAPER') await importQuestionsFromPdf(file, target);
+      if (!outcome.success && !outcome.extractionCompleted && kind === 'ANSWER_KEY') await importAnswersFromPdf(file, target);
     } catch (cause: any) {
       setError(cause.message || 'PDF is selected. Complete the highlighted fields or retry the upload.');
     }
