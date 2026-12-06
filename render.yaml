@@ -42,6 +42,16 @@ services:
         sync: false
       - key: BOARD_STORAGE_REGION
         value: auto
+      # UP Board private PDFs can use Cloudinary raw authenticated storage.
+      # Secret values must be entered in Render's environment UI.
+      - key: BOARD_STORAGE_PROVIDER
+        value: cloudinary
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
       - key: BOARD_MAX_FILE_BYTES
         value: 15728640
       - key: BOARD_MAX_PAGES
