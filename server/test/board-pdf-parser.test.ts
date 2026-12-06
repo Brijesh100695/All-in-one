@@ -18,6 +18,15 @@ assert.equal(parsed.questions[1].title.includes('जारी है'), true);
 assert.equal(parsed.questions[1].optionA, 'पहला विकल्प');
 assert.equal(parsed.questions[2].optionC, 'तीन');
 assert.equal(parsed.questions[2].optionD, 'चार');
+const marked = parseMcqQuestionsText(`Question 1 What is 2 + 2? [2 marks] Option A) 3 Option B) 4 Option C) 5 Option D) 6
+Question 2 प्रकाश का वेग? 1 अंक A. कम B. अधिक C. स्थिर D. शून्य
+Answer Key: 1-B 2-C`);
+assert.equal(marked.statistics.questionsImported, 2);
+assert.equal(marked.questions[0].maximumMarks, 2);
+assert.equal(marked.questions[0].correctOption, 'B');
+assert.equal(marked.questions[1].maximumMarks, 1);
+assert.equal(marked.questions[1].correctOption, 'C');
+assert.equal(marked.statistics.optionsImported, 8);
 console.log('board PDF parser regression checks passed');
 
 const expected = 'B,C,D,A,C,B,D,A,C,B,A,D,C,B,D,A,C,B,D,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,C,A,D,B,A,C,D,B'.split(',');

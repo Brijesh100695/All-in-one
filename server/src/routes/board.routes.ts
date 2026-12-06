@@ -65,24 +65,44 @@ export function parseMcqQuestionsText(rawText: string) {
   const rows: any[] = [];
   let current: any = null;
   let answerKeySection = false;
+  const embeddedAnswers = new Map<string, string>();
   const questionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:]\s*|\s+)(.*)$/u;
   const standaloneQuestionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*$/u;
-  const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:])\s*/gu;
+  const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:]|(?:^|\s)(?:Option\s*)?([ABCD])\s*\))\s*/giu;
   const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCD]\b/gi;
+  const answerOption = (value: string) => ({ A: 'A', B: 'B', C: 'C', D: 'D', क: 'A', ख: 'B', ग: 'C', घ: 'D' } as Record<string, string | undefined>)[value.toUpperCase()] || null;
+  const extractMarks = (value: string) => {
+    // Marks may appear before inline options, at the end of a line, or in
+    // Hindi notation. Remove only an explicit marks token; never infer marks
+    // from a question number or another numeric value in the question text.
+    const match = value.match(/(?:\[\s*(\d+(?:\.\d+)?)\s*marks?\s*\]|\b(\d+(?:\.\d+)?)\s*अंक\b|\bmarks?\s*[:\-]?\s*(\d+(?:\.\d+)?))/iu);
+    if (!match) return { text: value, marks: null as number | null };
+    const marks = Number(match[1] || match[2] || match[3]);
+    if (!Number.isFinite(marks) || marks <= 0) return { text: value, marks: null as number | null };
+    return { text: value.replace(match[0], '').trim(), marks };
+  };
   for (const line of lines) {
-    if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } continue; }
-    if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) continue;
+    if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } }
+    if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) {
+      for (const match of line.matchAll(/(?:^|[\s,;|])(?:Q(?:uestion)?\.?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:–—]|(?=\s))\s*[\(\[]?([ABCDकखगघ])\)?\]?/giu)) {
+        const answer = answerOption(match[2]);
+        if (answer) embeddedAnswers.set(String(Number(match[1])), answer);
+      }
+      continue;
+    }
     const standaloneQuestion = line.match(standaloneQuestionPattern);
     const question = standaloneQuestion || line.match(questionPattern);
-    const content = standaloneQuestion ? '' : question ? question[2] : line;
-    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: 1, correctOption: '', markingGuidance: '' }; }
+    const rawContent = standaloneQuestion ? '' : question ? question[2] : line;
+    const { text: content, marks } = extractMarks(rawContent);
+    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: marks || 1, correctOption: '', markingGuidance: '' }; }
     if (!current) continue;
+    if (marks && current.title) current.maximumMarks = marks;
     const markers = [...content.matchAll(optionPattern)];
     if (markers.length) {
       const prefix = content.slice(0, markers[0].index || 0).trim();
       if (prefix) appendQuestionText(current, prefix);
       markers.forEach((marker, index) => {
-        const raw = String(marker[1] || marker[2] || marker[3] || marker[4]).toUpperCase();
+        const raw = String(marker[1] || marker[2] || marker[3] || marker[4] || marker[5]).toUpperCase();
         const key = ({ A: 'optionA', B: 'optionB', C: 'optionC', D: 'optionD', क: 'optionA', ख: 'optionB', ग: 'optionC', घ: 'optionD' } as any)[raw];
         if (!key) return;
         const start = (marker.index || 0) + marker[0].length;
@@ -99,13 +119,13 @@ export function parseMcqQuestionsText(rawText: string) {
     }
   }
   if (current) rows.push(current);
-  const questions = rows.filter((row) => row.title).slice(0, 200);
+  const questions = rows.filter((row) => row.title).slice(0, 200).map((row) => ({ ...row, correctOption: embeddedAnswers.get(String(row.questionNumber)) || row.correctOption || '' }));
   const optionCount = questions.reduce((sum, row) => sum + ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length, 0);
   const incomplete = questions.filter((row) => ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !row[key])).map((row) => row.questionNumber);
   const numbers = questions.map((row) => Number(row.questionNumber));
   const duplicates = numbers.filter((number, index) => numbers.indexOf(number) !== index);
   const warnings = [...new Set([...incomplete.map((number) => `Question ${number} is missing one or more options.`), ...duplicates.map((number) => `Question ${number} is duplicated.`)])];
-  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: 0, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
+  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: questions.filter((row) => row.correctOption).length, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
 }
 function appendQuestionText(question: any, value: string) { question.title = `${question.title || ''} ${value}`.normalize('NFC').replace(/\s+/g, ' ').trim(); }
 async function extractAnswerKey(buffer: Buffer) {
@@ -568,8 +588,8 @@ router.post('/admin/papers/:id/assets/upload', authenticate, requireRole(['ADMIN
 
 router.post('/admin/papers/:id/questions/import-pdf', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {
-    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'PDF question import is scoped to UP Board Class 10.' });
-    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    const board = boardFor(req);
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board } });
     if (!paper?.questionPaperKey) return res.status(400).json({ error: 'Upload and verify the Question Paper PDF before importing questions.' });
     res.json(await extractMcqQuestions(await downloadBuffer(paper.questionPaperKey)));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract questions from this PDF.' }); }
@@ -577,8 +597,7 @@ router.post('/admin/papers/:id/questions/import-pdf', authenticate, requireRole(
 
 router.post('/admin/papers/:id/questions/import-pdf-file', authenticate, requireRole(['ADMIN']), express.raw({ type: pdfType, limit: MAX_FILE_BYTES }), async (req, res) => {
   try {
-    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'PDF question import is scoped to UP Board Class 10.' });
-    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: boardFor(req) } });
     if (!paper) return res.status(404).json({ error: 'Paper not found.' });
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
     if (!body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
@@ -588,8 +607,7 @@ router.post('/admin/papers/:id/questions/import-pdf-file', authenticate, require
 
 router.post('/admin/papers/:id/answer-key/extract', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {
-    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Answer-key extraction is scoped to UP Board Class 10.' });
-    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: boardFor(req) } });
     if (!paper?.answerKeyKey) return res.status(400).json({ error: 'Upload and verify the private Answer Key PDF first.' });
     res.json(await extractAnswerKey(await downloadBuffer(paper.answerKeyKey)));
   } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to extract the answer key PDF.' }); }
@@ -597,8 +615,7 @@ router.post('/admin/papers/:id/answer-key/extract', authenticate, requireRole(['
 
 router.post('/admin/papers/:id/answer-key/extract-file', authenticate, requireRole(['ADMIN']), express.raw({ type: pdfType, limit: MAX_FILE_BYTES }), async (req, res) => {
   try {
-    if (boardFor(req) !== 'UP_BOARD_CLASS_10') return res.status(403).json({ error: 'Answer-key extraction is scoped to UP Board Class 10.' });
-    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: 'UP_BOARD_CLASS_10' } });
+    const paper = await prisma.boardExamPaper.findFirst({ where: { id: req.params.id, board: boardFor(req) } });
     if (!paper) return res.status(404).json({ error: 'Paper not found.' });
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || '');
     if (!body.length || body.length > MAX_FILE_BYTES || body.subarray(0, 4).toString() !== '%PDF') return res.status(400).json({ error: `Select a valid PDF up to ${Math.floor(MAX_FILE_BYTES / 1024 / 1024)} MB.` });
