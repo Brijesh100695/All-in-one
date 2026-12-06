@@ -9,7 +9,16 @@ const hash = (value: string) => crypto.createHash('sha256').update(value).digest
 type Provider = 's3' | 'cloudinary';
 type StorageConfig = { provider: Provider; endpoint?: string; bucket?: string; accessKey?: string; secret?: string; region: string };
 
-function provider(): Provider { return clean(process.env.BOARD_STORAGE_PROVIDER).toLowerCase() === 'cloudinary' ? 'cloudinary' : 's3'; }
+function provider(): Provider {
+  const configured = clean(process.env.BOARD_STORAGE_PROVIDER).toLowerCase();
+  if (configured === 'cloudinary') return 'cloudinary';
+  if (configured === 's3') return 's3';
+  // Older UP Board deployments supplied only the Cloudinary credentials.
+  // Detect that valid legacy configuration instead of silently selecting S3
+  // and returning a misleading "upload failed" response.
+  if (cloudinaryConfig() && !s3Config()) return 'cloudinary';
+  return 's3';
+}
 function s3Config() {
   const endpoint = clean(process.env.BOARD_STORAGE_ENDPOINT).replace(/\/$/, '');
   const bucket = clean(process.env.BOARD_STORAGE_BUCKET);
