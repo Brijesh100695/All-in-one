@@ -404,8 +404,15 @@ router.delete('/attempts/:attemptId/pages/:pageId', authenticate, async (req, re
 router.post('/attempts/:attemptId/submit', authenticate, async (req, res) => {
   const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: req.params.attemptId, userId: userId(req), paper: { board: boardFor(req) } }, include: { answerSheet: { include: { pages: true } }, paper: { include: { questions: { orderBy: { displayOrder: 'asc' } } } } } });
   if (!attempt) return res.status(404).json({ error: 'Attempt not found.' });
-  if (attempt.submittedAt && !attempt.resubmissionAllowed) return res.status(409).json({ error: 'Already finally submitted.' });
   const isOnlineMcq = attempt.paper.examinationMode === 'ONLINE_MCQ';
+  // Final submission is idempotent for online MCQ papers.  If the client lost
+  // the response after the database transaction committed, a safe retry must
+  // return the existing receipt instead of looking like a failed submission or
+  // creating a second evaluation.
+  if (attempt.submittedAt && !attempt.resubmissionAllowed) {
+    if (isOnlineMcq) return res.json({ attempt, receipt: attempt.receiptCode, alreadySubmitted: true });
+    return res.status(409).json({ error: 'Already finally submitted.' });
+  }
   if (new Date() > attempt.uploadDeadlineAt && !isOnlineMcq) return res.status(409).json({ error: 'Submission deadline has passed.' });
   if (!isOnlineMcq && !attempt.answerSheet?.pages.length) return res.status(400).json({ error: 'Upload at least one answer-sheet page before final submission.' });
   // The final request may carry the latest client answer snapshot.  Autosave
