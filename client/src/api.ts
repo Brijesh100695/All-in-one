@@ -163,6 +163,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
   if (response.status === 401 && !isAuthEndpoint) {
     removeStoredToken();
     localStorage.removeItem('examverse_user');
+    localStorage.removeItem('user');
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('auth-session-expired'));
   }
 
@@ -249,6 +250,7 @@ export const api = {
   logout: () => {
     removeStoredToken();
     localStorage.removeItem('examverse_user');
+    localStorage.removeItem('user');
   },
 
   demoSwitch: async (role: string) => {
