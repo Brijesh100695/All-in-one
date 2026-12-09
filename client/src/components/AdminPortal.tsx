@@ -47,6 +47,7 @@ import { AdminLiveTestManager } from './AdminLiveTestManager';
 import { AdminPricingManager } from './AdminPricingManager';
 import { AdminDashboardOverview, AdminSection } from './AdminDashboardOverview';
 import { AdminUpBoardManager } from './AdminUpBoardManager';
+import { UpBoardNotesAdminPage } from './UpBoardExtrasManager';
 
 export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUser }) => {
   const isReviewerOnly = currentUser?.role === 'CONTENT_REVIEWER';
@@ -233,6 +234,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
     { id: 'MOCK_TESTS' as const, label: 'Mock test management', icon: FileText, admin: true },
     { id: 'LIVE_TESTS' as const, label: 'Weekly live exams', icon: CalendarDays, admin: true },
     { id: 'UP_BOARD_WRITTEN' as const, label: 'Board Examinations', icon: FilePenLine, admin: true },
+    { id: 'UP_BOARD_NOTES' as const, label: 'UP Board Study Notes', icon: BookOpen, admin: true },
     { id: 'STUDENTS_ACTIVITY' as const, label: 'Students & results', icon: Users },
     { id: 'MONETIZATION' as const, label: 'Pricing & plans', icon: IndianRupee, admin: true },
     { id: 'TRANSACTIONS' as const, label: 'Payment transactions', icon: Receipt, admin: true },
@@ -244,7 +246,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
   const titles: Record<AdminSection, string> = {
     OVERVIEW: 'Dashboard overview', EXAM_PORTALS: 'Exam portals', MOCK_TESTS: 'Mock test management', LIVE_TESTS: 'Weekly live exams',
     STUDENTS_ACTIVITY: 'Students & results', MONETIZATION: 'Pricing & plans', TRANSACTIONS: 'Payment transactions', QUEUE: 'Review queue', AI_GENERATOR: 'AI synthesizer',
-    AUDIT: 'Coverage audit', JEE_PYQ: 'Question bank', SUPER_TET_PYQ: 'SUPER TET archive', UP_BOARD_WRITTEN: 'Board Examinations', SETTINGS: 'Settings',
+    AUDIT: 'Coverage audit', JEE_PYQ: 'Question bank', SUPER_TET_PYQ: 'SUPER TET archive', UP_BOARD_WRITTEN: 'Board Examinations', UP_BOARD_NOTES: 'UP Board Study Notes', SETTINGS: 'Settings',
   };
   const navigate = (section: AdminSection) => { setActiveTab(section); setSidebarOpen(false); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
@@ -1015,6 +1017,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
       {activeTab === 'TRANSACTIONS' && <AdminPricingManager initialTab="TRANSACTIONS" />}
       {activeTab === 'SETTINGS' && <AdminPricingManager initialTab="GATEWAY_CONFIG" />}
       {activeTab === 'UP_BOARD_WRITTEN' && <AdminUpBoardManager />}
+      {activeTab === 'UP_BOARD_NOTES' && <UpBoardNotesAdminPage onBack={() => navigate('UP_BOARD_WRITTEN')} />}
         </main>
       </div>
     </div>
