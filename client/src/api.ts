@@ -1169,6 +1169,8 @@ export const api = {
   getBoardAdminPapers: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/papers`),
   createBoardPaper: (portal: string, data: any) => request<any>(`/${portal}/admin/papers`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardPaper: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  duplicateBoardPaper: (portal: string, id: string, title?: string) => request<any>(`/${portal}/admin/papers/${id}/duplicate`, { method: 'POST', body: JSON.stringify({ title }) }),
+  deleteBoardPaper: (portal: string, id: string) => request<void>(`/${portal}/admin/papers/${id}`, { method: 'DELETE' }),
   launchBoardPaperNow: (portal: string, id: string) => request<any>(`/${portal}/admin/papers/${id}/launch-now`, { method: 'POST' }),
   stopBoardPaperLive: (portal: string, id: string) => request<any>(`/${portal}/admin/papers/${id}/stop-live`, { method: 'POST' }),
   boardPaperAssetIntent: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME', file: File) => request<any>(`/${portal}/admin/papers/${id}/assets/upload-intent`, { method: 'POST', body: JSON.stringify({ kind, filename: file.name, contentType: file.type, byteSize: file.size }) }),
@@ -1205,6 +1207,26 @@ export const api = {
     xhr.send(file);
   }),
   getBoardPaperAssetUrl: (portal: string, id: string, kind: 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME') => request<any>(`/${portal}/admin/papers/${id}/assets/${kind}`),
+  getUpBoardWeeklyTests: () => request<any>('/up-board-class-10/admin/weekly-tests'),
+  createUpBoardWeeklyTest: (data: any) => request<any>('/up-board-class-10/admin/weekly-tests', { method: 'POST', body: JSON.stringify(data) }),
+  publishUpBoardWeeklyTest: (id: string) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/publish`, { method: 'POST' }),
+  rescheduleUpBoardWeeklyTest: (id: string, data: any) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/reschedule`, { method: 'POST', body: JSON.stringify(data) }),
+  cancelUpBoardWeeklyTest: (id: string, reason?: string) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  getUpBoardNotes: (params?: { subjectId?: string; chapter?: string; search?: string }) => request<any>(`/up-board-class-10/notes?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
+  getUpBoardNoteUrl: (id: string) => request<any>(`/up-board-class-10/notes/${id}/file`),
+  getUpBoardAdminNotes: () => request<any>('/up-board-class-10/admin/notes'),
+  createUpBoardNote: (data: any) => request<any>('/up-board-class-10/admin/notes', { method: 'POST', body: JSON.stringify(data) }),
+  updateUpBoardNote: (id: string, data: any) => request<any>(`/up-board-class-10/admin/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteUpBoardNote: (id: string) => request<void>(`/up-board-class-10/admin/notes/${id}`, { method: 'DELETE' }),
+  uploadUpBoardNotePdf: (id: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest(); xhr.open('POST', `${API_BASE}/up-board-class-10/admin/notes/${id}/pdf/upload`);
+    const token = getStoredToken(); if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`); xhr.setRequestHeader('Content-Type', 'application/pdf'); xhr.setRequestHeader('X-Board-Filename', file.name);
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100)); };
+    xhr.onerror = () => reject(new Error('Study-note upload failed. Please retry.'));
+    xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `Upload failed (${xhr.status}).`)); } catch { reject(new Error('Upload response was invalid.')); } };
+    xhr.send(file);
+  }),
+  getUpBoardAdminNoteUrl: (id: string) => request<any>(`/up-board-class-10/admin/notes/${id}/file`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getUpBoardCameraSessions: (paperId: string) => request<any>(`/up-board-class-10/admin/papers/${paperId}/camera/sessions`),
   answerUpBoardCameraSession: (sessionId: string, answer: string) => request<any>(`/up-board-class-10/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),

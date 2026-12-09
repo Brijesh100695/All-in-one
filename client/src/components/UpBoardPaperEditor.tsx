@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { UpBoardLiveMonitoring } from './UpBoardLiveMonitoring';
+import { UpBoardNotesManager, UpBoardWeeklyManager } from './UpBoardExtrasManager';
 
 type AssetKind = 'QUESTION_PAPER' | 'ANSWER_KEY' | 'MARKING_SCHEME';
 
@@ -54,6 +55,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const [queuedFiles, setQueuedFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [uploadErrors, setUploadErrors] = useState<Partial<Record<AssetKind, string>>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [managementSection, setManagementSection] = useState<'papers' | 'weekly' | 'notes'>('papers');
   const previousPortal = useRef(portal);
   const formRef = useRef(form);
   const paperRef = useRef<any>(paper);
@@ -463,6 +465,15 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     catch (cause: any) { setError(cause.message || `Unable to change ${item.paperCode}.`); }
     finally { setBusy(false); }
   };
+  const duplicateExisting = async (item: any) => {
+    try { setBusy(true); const result = await api.duplicateBoardPaper(portal, item.id, `${item.title} (Copy)`); select(result.paper); await onReload(); setNotice('Private draft copy created. Review it before publishing.'); }
+    catch (cause: any) { setError(cause.message || 'Unable to duplicate question paper.'); } finally { setBusy(false); }
+  };
+  const deleteExisting = async (item: any) => {
+    if (!confirm(`Delete ${item.title}? This only works before attempts or scheduled copies exist.`)) return;
+    try { setBusy(true); await api.deleteBoardPaper(portal, item.id); if (paper?.id === item.id) create(); await onReload(); setNotice('Question paper deleted.'); }
+    catch (cause: any) { setError(cause.message || 'Unable to delete question paper.'); } finally { setBusy(false); }
+  };
   const openQuestions = (item: any) => { select(item); window.setTimeout(() => document.querySelector('[data-board-questions]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
   const previewExisting = async (item: any) => { try { const response = await api.getBoardPaperAssetUrl(portal, item.id, 'QUESTION_PAPER'); window.open(response.url, '_blank', 'noopener,noreferrer'); } catch (cause: any) { setError(cause.message || 'Unable to preview this question paper.'); } };
   const openCopyChecking = (item: any) => { const match = submissions.find((submission: any) => submission.paper?.id === item.id); if (match) onOpenSubmission(match.id); else setNotice(`No submitted answer sheet is available yet for ${item.paperCode}.`); };
@@ -550,13 +561,16 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
 
   const importButton = <div className="flex flex-wrap justify-end gap-2">{paper?.questionPaperAvailable && <button type="button" onClick={() => void importQuestionsFromPdf()} disabled={busy} className="rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract questions from uploaded PDF</button>}{paper?.answerKeyAvailable && <button type="button" onClick={() => void importAnswersFromPdf()} disabled={busy} className="rounded bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract answers from uploaded PDF</button>}</div>;
   if (monitoringPaper && portal === 'up-board-class-10') return <UpBoardLiveMonitoring paper={monitoringPaper} onBack={() => setMonitoringPaper(null)} />;
+  if (portal === 'up-board-class-10' && managementSection === 'weekly') return <UpBoardWeeklyManager papers={papers} onBack={() => setManagementSection('papers')} onReload={onReload} />;
+  if (portal === 'up-board-class-10' && managementSection === 'notes') return <UpBoardNotesManager subjects={subjects} onBack={() => setManagementSection('papers')} />;
   return <div className="space-y-5">
+    {portal === 'up-board-class-10' && <nav className="flex flex-wrap gap-2 rounded-xl bg-white p-2 ring-1 ring-slate-200"><button onClick={() => setManagementSection('papers')} className="rounded-lg bg-[#111B35] px-3 py-2 text-sm font-bold text-white">Question Paper Bank</button><button onClick={() => setManagementSection('weekly')} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Weekly Test Management</button><button onClick={() => setManagementSection('notes')} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Study Notes Management</button></nav>}
     {loadError && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span>{loadErrors && <span className="ml-2 text-xs">{Object.entries(loadErrors).map(([name, message]) => `${name}: ${message}`).join(' · ')}</span>}{onRetry && <button type="button" onClick={() => void onRetry()} className="ml-3 rounded border border-red-300 bg-white px-3 py-1 font-bold">Retry subjects and papers</button>}</div>}
     {isLoading && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">Loading examination data… available records remain usable while the dashboard refreshes.</div>}
     {!subjects.length && !loadError && !isLoading && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">No subjects are available yet. Create one or retry before creating a paper.</div>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">{boardLabel}</p><h2 className="text-2xl font-bold text-slate-900">Examination Management</h2></div>
-      <div className="flex flex-wrap gap-2"><button onClick={create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">+ Create New Examination</button>{portal === 'up-board-class-10' && <button onClick={createScienceMcq} className="rounded-lg border border-blue-300 px-4 py-2.5 text-sm font-bold text-blue-700">Science MCQ template</button>}</div>
+      <div className="flex flex-wrap gap-2"><button onClick={create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">+ Create New Examination</button>{portal === 'up-board-class-10' && <button onClick={createScienceMcq} className="rounded-lg border border-blue-300 px-4 py-2.5 text-sm font-bold text-blue-700">Science MCQ template</button>}{paper && <button onClick={() => duplicateExisting(paper)} disabled={busy} className="rounded-lg border px-4 py-2.5 text-sm font-bold disabled:opacity-50">Duplicate</button>}{paper && <button onClick={() => deleteExisting(paper)} disabled={busy} className="rounded-lg border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 disabled:opacity-50">Delete</button>}</div>
     </header>
     {portal === 'up-board-class-10' && paper && <div className="flex justify-end"><button type="button" onClick={() => setMonitoringPaper(paper)} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">Live Student Monitoring</button></div>}
     {submissions.length > 0 && <section className="rounded-xl border border-blue-100 bg-blue-50 p-3"><b className="text-sm">Copy checking queue</b>{submissions.map((submission) => <button key={submission.id} onClick={() => onOpenSubmission(submission.id)} className="ml-3 mt-2 rounded border bg-white px-3 py-1 text-xs font-bold text-blue-700">Check {submission.paper.title}</button>)}</section>}

@@ -474,6 +474,7 @@ model BoardSubject {
   createdAt            DateTime         @default(now())
   updatedAt            DateTime         @updatedAt
   papers               BoardExamPaper[]
+  studyNotes           BoardStudyNote[]
 
   @@unique([board, code])
   @@index([board, isEnabled, displayOrder])
@@ -517,16 +518,48 @@ model BoardExamPaper {
   allowFractionalMarks Boolean            @default(true)
   passPercentage       Float              @default(33)
   createdBy            String?
+  // A weekly test is an immutable-at-creation execution copy of a saved
+  // question paper.  Keeping attempts on the copy prevents a later edit to
+  // the bank paper from changing a live examination.
+  sourcePaperId        String?
+  weeklyStatus         String             @default("DRAFT") // DRAFT, SCHEDULED, CANCELLED; LIVE/COMPLETED are derived from UTC timestamps
+  cancelledAt          DateTime?
+  cancellationReason   String?
+  recurringSeriesId    String?
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
   subject              BoardSubject       @relation(fields: [subjectId], references: [id], onDelete: Restrict)
   questions            BoardExamQuestion[]
   attempts             BoardExamAttempt[]
   registrations        BoardExamRegistration[]
+  sourcePaper          BoardExamPaper?    @relation("BoardWeeklyPaperSource", fields: [sourcePaperId], references: [id], onDelete: Restrict)
+  scheduledCopies      BoardExamPaper[]   @relation("BoardWeeklyPaperSource")
 
   @@unique([board, paperCode])
   @@index([board, subjectId, status, paperType])
   @@index([board, scheduledStartAt])
+  @@index([board, sourcePaperId, scheduledStartAt])
+}
+
+// UP Board-only chapter resources.  PDF bytes are stored only in the existing
+// private object storage; PostgreSQL contains the scoped object key and safe
+// metadata, never a public URL.
+model BoardStudyNote {
+  id          String          @id @default(cuid())
+  board       BoardAssignment @default(UP_BOARD_CLASS_10)
+  subjectId   String
+  chapter     String
+  title       String
+  description String?
+  pdfKey      String?
+  isPublished Boolean         @default(false)
+  createdBy   String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  subject     BoardSubject    @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@index([board, isPublished, subjectId, chapter])
 }
 
 // Administrative corrections are exceptional, explicit, and retained as an
