@@ -26,6 +26,7 @@ export type NavTab =
   | 'dashboard'
   | 'mock-tests'
   | 'live-tests'
+  | 'study-notes'
   | 'practice'
   | 'pyq-papers'
   | 'uptet'
@@ -131,6 +132,9 @@ export const Header: React.FC<HeaderProps> = ({
   ).toLowerCase();
   const isSuperTet = targetExam.includes('super-tet');
   const isUptet = !isSuperTet && targetExam.includes('uptet');
+  // Notes are a board-isolated resource.  Do not show this navigation entry
+  // to CBSE or competitive-exam students.
+  const isUpBoardStudent = currentUser?.boardAssignment === 'UP_BOARD_CLASS_10' || targetExam.includes('up-board-class-10');
 
   const examLabels: Record<string, string> = {
     'jee-main': 'JEE Main',
@@ -150,6 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
     'mock-tests': 'Mock Tests',
     'pyq-papers': 'PYQ Papers',
     'live-tests': 'Live Exams',
+    'study-notes': 'Study Notes',
     practice: 'Practice',
     performance: 'Performance',
     'exam-portal': `${examBadge} Portal`,
@@ -166,6 +171,7 @@ export const Header: React.FC<HeaderProps> = ({
           icon: FileCheck2,
         },
         { id: 'pyq-papers' as const, label: 'PYQ Papers', icon: BookOpen },
+        ...(isUpBoardStudent ? [{ id: 'study-notes' as const, label: 'Study Notes', icon: BookOpen }] : []),
         { id: 'live-tests' as const, label: 'Live Exams', icon: Zap, isLive: true },
         { id: 'practice' as const, label: 'Practice', icon: BookOpen },
         { id: 'performance' as const, label: 'My Results', icon: BarChart2 },

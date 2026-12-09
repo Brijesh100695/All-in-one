@@ -24,6 +24,7 @@ import { SelectExamPage } from './components/SelectExamPage';
 import { ExamPortalView } from './components/ExamPortalView';
 import { StudentLiveTests } from './components/StudentLiveTests';
 import { UpBoardWrittenPortal } from './components/UpBoardWrittenPortal';
+import { UpBoardNotesLibrary } from './components/UpBoardExtrasManager';
 import { BoardExamsPage } from './components/BoardExamsPage';
 import { User, UserRole } from './types';
 import { api, getStoredToken } from './api';
@@ -885,6 +886,13 @@ export const App: React.FC = () => {
                   onStartLiveExam={handleStartLiveExam}
                 />
               )
+            )}
+
+            {activeTab === 'study-notes' && currentUser?.boardAssignment === 'UP_BOARD_CLASS_10' && (
+              <div className="mx-auto max-w-6xl">
+                <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-600">UP Board Class 10</p><h1 className="mt-1 text-2xl font-bold text-slate-900">Study Notes</h1><p className="mt-1 text-sm text-slate-600">Browse published subject-wise and chapter-wise PDF notes.</p></div>
+                <UpBoardNotesLibrary />
+              </div>
             )}
 
             {activeTab === 'up-board' && (
