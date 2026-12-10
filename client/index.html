@@ -2,8 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/jpeg" href="/logo.jpg" />
-    <link rel="apple-touch-icon" href="/logo.jpg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="/favicon-48.png" sizes="48x48" />
+    <link rel="icon" type="image/png" href="/favicon-96.png" sizes="96x96" />
+    <link rel="icon" type="image/png" href="/favicon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" type="image/png" href="/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="canonical" href="https://all-in-one-git-main-brijesh17.vercel.app/" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -18,24 +21,55 @@
     <meta property="og:description" content="Online CBT mock tests, previous year questions and exam-focused practice for India's competitive examinations." />
     <meta property="og:url" content="https://all-in-one-git-main-brijesh17.vercel.app/" />
     <meta property="og:image" content="https://all-in-one-git-main-brijesh17.vercel.app/logo.jpg" />
+    <meta property="og:image:alt" content="All in One CBT Station logo" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="All in One CBT Station" />
     <meta name="twitter:description" content="Online CBT mock tests, PYQs and exam-focused practice." />
     <meta name="twitter:image" content="https://all-in-one-git-main-brijesh17.vercel.app/logo.jpg" />
+    <meta name="twitter:image:alt" content="All in One CBT Station logo" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
         "name": "All in One CBT Station",
+        "alternateName": "CBT Station",
         "url": "https://all-in-one-git-main-brijesh17.vercel.app/",
         "description": "Online CBT mock tests, previous year questions and exam-focused practice for competitive examinations in India."
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "All in One CBT Station",
+        "alternateName": "CBT Station",
+        "url": "https://all-in-one-git-main-brijesh17.vercel.app/",
+        "logo": "https://all-in-one-git-main-brijesh17.vercel.app/favicon-192.png"
       }
     </script>
     <!-- Google Identity Services (GIS) Official SDK -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main>
+        <h1>All in One CBT Station</h1>
+        <p>Online CBT mock tests, published previous-year questions and examination-specific preparation portals.</p>
+        <p>Choose a public examination page to learn about the available practice flow before signing in.</p>
+        <nav aria-label="Public examination pages">
+          <ul>
+            <li><a href="/jee-main/mock-tests">JEE Main mock tests</a></li>
+            <li><a href="/neet/mock-tests">NEET mock tests</a></li>
+            <li><a href="/uptet/mock-tests">UPTET mock tests</a></li>
+            <li><a href="/super-tet/mock-tests">SUPER TET mock tests</a></li>
+            <li><a href="/upsc/mock-tests">UPSC Prelims mock tests</a></li>
+            <li><a href="/gate-cs/mock-tests">GATE CS mock tests</a></li>
+            <li><a href="/ssc-cgl/mock-tests">SSC CGL mock tests</a></li>
+            <li><a href="/board-exams">Class 10 board practice</a></li>
+          </ul>
+        </nav>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

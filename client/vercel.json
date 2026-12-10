@@ -38,6 +38,50 @@
       "headers": [{ "key": "X-Robots-Tag", "value": "index, follow" }]
     },
     {
+      "source": "/board-exams",
+      "headers": [{ "key": "X-Robots-Tag", "value": "index, follow" }]
+    },
+    {
+      "source": "/up-board-class-10",
+      "headers": [{ "key": "X-Robots-Tag", "value": "index, follow" }]
+    },
+    {
+      "source": "/cbse-class-10",
+      "headers": [{ "key": "X-Robots-Tag", "value": "index, follow" }]
+    },
+    {
+      "source": "/admin/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/admin",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/control-center/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/control-center",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/dashboard/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/dashboard",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/student/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
+      "source": "/student",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }]
+    },
+    {
       "source": "/assets/(.*)",
       "headers": [
         {
@@ -64,6 +108,9 @@
     { "source": "/upsc/mock-tests", "destination": "/seo/upsc-mock-tests.html" },
     { "source": "/gate-cs/mock-tests", "destination": "/seo/gate-cs-mock-tests.html" },
     { "source": "/ssc-cgl/mock-tests", "destination": "/seo/ssc-cgl-mock-tests.html" },
+    { "source": "/board-exams", "destination": "/seo/board-exams.html" },
+    { "source": "/up-board-class-10", "destination": "/seo/up-board-class-10.html" },
+    { "source": "/cbse-class-10", "destination": "/seo/cbse-class-10.html" },
     {
       "source": "/api/:path*",
       "destination": "https://all-in-one-japb.onrender.com/api/:path*"

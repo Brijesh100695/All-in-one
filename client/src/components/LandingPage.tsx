@@ -239,6 +239,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <span>Browse Examination Portals</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </a>
+            <a
+              href="/jee-main/mock-tests"
+              className="min-h-11 justify-center px-5 py-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-semibold transition-colors hover:border-blue-500 hover:text-blue-700 flex items-center gap-2"
+            >
+              JEE Main mock tests
+            </a>
             {onOpenAuth && (
               <button
                 onClick={() => onOpenAuth('register')}

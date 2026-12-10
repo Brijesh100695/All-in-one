@@ -1,14 +1,26 @@
 {
-  "short_name": "All-in-One",
-  "name": "All in One Exam Platform",
+  "short_name": "CBT Station",
+  "name": "All in One CBT Station",
+  "id": "/",
   "icons": [
     {
-      "src": "/logo.jpg",
-      "type": "image/jpeg",
-      "sizes": "192x192 512x512"
+      "src": "/favicon-48.png",
+      "type": "image/png",
+      "sizes": "48x48"
+    },
+    {
+      "src": "/favicon-96.png",
+      "type": "image/png",
+      "sizes": "96x96"
+    },
+    {
+      "src": "/favicon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
     }
   ],
   "start_url": "/",
+  "scope": "/",
   "background_color": "#ffffff",
   "theme_color": "#2563eb",
   "display": "standalone"
