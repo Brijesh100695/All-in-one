@@ -138,11 +138,12 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
   try {
     response = await fetch(`${API_BASE}${endpoint}`, {
       ...options,
+      ...(method === 'GET' && /^\/(up-board|cbse)-class-10\//.test(endpoint) && !options.signal ? { signal: AbortSignal.timeout(20000) } : {}),
       headers,
     });
   } catch (error) {
     if (retryableRequest && retryCount < 2) {
-      await waitBeforeRetry(1000 * (retryCount + 1));
+      await waitBeforeRetry(1000 * 2 ** retryCount);
       return request<T>(endpoint, options, retryCount + 1);
     }
 
@@ -155,7 +156,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
   }
 
   if (retryableRequest && [502, 503, 504].includes(response.status) && retryCount < 2) {
-    await waitBeforeRetry(1000 * (retryCount + 1));
+    await waitBeforeRetry(1000 * 2 ** retryCount);
     return request<T>(endpoint, options, retryCount + 1);
   }
 

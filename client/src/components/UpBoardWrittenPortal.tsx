@@ -1,20 +1,44 @@
+import { BoardWorkspace, type StudentActions } from './BoardWorkspace';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, CalendarDays, Camera, CheckCircle2, ChevronLeft, Clock3, FileText, ImagePlus, Loader2, Lock, RotateCw, Trash2, UploadCloud, ZoomIn, ZoomOut } from 'lucide-react';
 import { api, getStoredToken } from '../api';
 import { BoardLiveCamera } from './BoardLiveCamera';
 import { UpBoardNotesLibrary } from './UpBoardExtrasManager';
 
-type Props = { publicOnly?: boolean; onLogin?: () => void; portal?: 'up-board-class-10' | 'cbse-class-10' };
+type Props = { workspace?: StudentActions; publicOnly?: boolean; onLogin?: () => void; portal?: 'up-board-class-10' | 'cbse-class-10' };
 const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif';
 const statusLabel: Record<string, string> = { IN_PROGRESS: 'In Progress', UPLOAD_PENDING: 'Upload Pending', SUBMITTED: 'Submitted', UNDER_EVALUATION: 'Under Evaluation', EVALUATION_COMPLETED: 'Evaluation Completed', RESULT_PUBLISHED: 'Result Published', RESUBMISSION_REQUIRED: 'Resubmission Required' };
 
 const istDateTime = (value?: string | null) => value ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'Not scheduled';
 const durationLabel = (milliseconds: number) => { const seconds = Math.max(0, Math.floor(milliseconds / 1000)); return `${Math.floor(seconds / 3600).toString().padStart(2, '0')}:${Math.floor((seconds % 3600) / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`; };
 
-export function UpBoardWrittenPortal({ publicOnly = false, onLogin, portal = 'up-board-class-10' }: Props) {
+export function UpBoardWrittenPortal({ workspace, publicOnly = false, onLogin, portal = 'up-board-class-10' }: Props) {
   const [data, setData] = useState<any>(null); const [papers, setPapers] = useState<any[]>([]); const [attempts, setAttempts] = useState<any[]>([]); const [selected, setSelected] = useState<any>(null); const [session, setSession] = useState<any>(null); const [result, setResult] = useState<any>(null); const [error, setError] = useState(''); const [filter, setFilter] = useState(''); const [serverOffset, setServerOffset] = useState(0); const [clock, setClock] = useState(Date.now()); const [busyPaperId, setBusyPaperId] = useState('');
-  const refresh = async () => { try { setError(''); const landing = await api.getBoardPublic(portal); setData(landing); if (!publicOnly) { const [paperData, attemptData] = await Promise.all([api.getBoardPapers(portal), api.getBoardAttempts(portal)]); setServerOffset(new Date(paperData.serverNow || Date.now()).getTime() - Date.now()); setPapers(paperData.papers); setAttempts(attemptData.attempts); } } catch (e: any) { setError(e.message || 'Unable to load this Board Exams portal.'); } };
-  useEffect(() => { refresh(); if (publicOnly) return; const timer = window.setInterval(() => { refresh(); }, 15000); return () => clearInterval(timer); }, [publicOnly, filter]);
+  const pending = useRef(false);
+  const refresh = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    try {
+      const [landing, paperData, attemptData] = await Promise.all([
+        api.getBoardPublic(portal), publicOnly ? null : api.getBoardPapers(portal), publicOnly ? null : api.getBoardAttempts(portal)
+      ]);
+      if (!publicOnly) {
+        setServerOffset(Date.parse(paperData.serverNow) - Date.now());
+        setPapers(paperData.papers); setAttempts(attemptData.attempts);
+      }
+      setData(landing); setError('');
+    } catch (e:any) { setError(e.message); }
+    finally { pending.current=false; }
+  };
+  useEffect(() => {
+    if(session) return;
+    refresh();
+    if(publicOnly) return;
+    const timer=window.setInterval(()=>{if(!document.hidden) refresh()},30000);
+    window.addEventListener('online',refresh);
+    window.addEventListener('subscription-updated',refresh);
+    return ()=>{clearInterval(timer);window.removeEventListener('online',refresh);window.removeEventListener('subscription-updated',refresh)};
+  }, [portal,publicOnly,session]);
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const now = clock + serverOffset;
   const displayStatus = (paper: any) => { if (paper.attempt?.submittedAt) return paper.attempt.status === 'RESULT_PUBLISHED' ? 'RESULT_PUBLISHED' : 'SUBMITTED'; if (paper.entryClosedAt && !paper.attempt) return 'ENTRY_CLOSED'; if (!paper.scheduledStartAt) return paper.status || 'AVAILABLE'; if (now < new Date(paper.scheduledStartAt).getTime()) return 'UPCOMING'; if (!paper.submissionDeadlineAt || now <= new Date(paper.submissionDeadlineAt).getTime()) return 'LIVE'; return 'COMPLETED'; };
@@ -27,6 +51,7 @@ export function UpBoardWrittenPortal({ publicOnly = false, onLogin, portal = 'up
       ? <OnlineMcqSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />
       : <WrittenSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />}
   </>;
+  if(workspace) return <BoardWorkspace {...workspace} {...{portal,data,papers,attempts,now,start,register,viewResult,result,error,refresh,busyPaperId}} closeResult={()=>setResult(null)} />;
   const visiblePapers = publicOnly ? data?.papers || [] : filter ? papers.filter((paper) => paper.paperType === filter) : papers;
   // `/papers` is already restricted by the backend to published papers. The
   // student response deliberately replaces the publication status with the
