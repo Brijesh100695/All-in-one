@@ -192,7 +192,7 @@ export function BoardWorkspace(props: Props) {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const board = portal.startsWith("cbse") ? "CBSE" : "UP Board";
-  const subjects: any[] = data?.subjects || [];
+  const allSubjects: any[] = data?.subjects || [];
   const scheduled = papers.filter((p) => p.scheduledStartAt);
   const upcoming = scheduled.filter((p) =>
     ["LIVE", "UPCOMING"].includes(p.status),
@@ -202,6 +202,7 @@ export function BoardWorkspace(props: Props) {
       p.status === "LIVE" &&
       p.access === "allowed" &&
       p.isRegistered &&
+      now < Date.parse(p.scheduledStartAt) + p.durationMinutes * 60000 &&
       (!p.submissionDeadlineAt || Date.parse(p.submissionDeadlineAt) > now),
   );
   const published = attempts.filter(
@@ -215,6 +216,12 @@ export function BoardWorkspace(props: Props) {
     : "—";
   const [learning, setLearning] = useState<any>(null),
     [failure, fail] = useState("");
+  const selected: string[] = JSON.parse(
+    learning?.activity.find((a: any) => a.action === "subjects")?.value || "[]",
+  );
+  const subjects = allSubjects.filter(
+    (s) => !selected.length || selected.includes(s.id),
+  );
   const notices = [
     ...(learning?.notes || [])
       .slice(0, 2)
@@ -398,7 +405,21 @@ export function BoardWorkspace(props: Props) {
   useEffect(() => {
     if (data) reload();
   }, [data]);
-  const stats = learningStats(learning, attempts, now);
+  const stats = learningStats(
+    selected.length
+      ? {
+          ...learning,
+          lessons: learning.lessons.filter((l: any) =>
+            selected.includes(l.subjectId),
+          ),
+          notes: learning.notes.filter((l: any) =>
+            selected.includes(l.subjectId),
+          ),
+        }
+      : learning,
+    attempts,
+    now,
+  );
   const term = learning?.term;
   const session = term?.session || "Session not announced";
   const subjectCards = failure ? (
@@ -547,7 +568,9 @@ export function BoardWorkspace(props: Props) {
                     attempts.filter((a) => a.submittedAt).length,
                     avg,
                     stats.progress,
-                    learning ? stats.streak + " days" : "—",
+                    learning
+                      ? stats.streak + (stats.streak === 1 ? " day" : " days")
+                      : "—",
                   ].map((v, i) => {
                     const Icon = [ListChecks, Target, BookOpen, Flame][i];
                     return (
@@ -668,6 +691,40 @@ export function BoardWorkspace(props: Props) {
                   Average score · {avg} across {published.length} published
                   results
                 </article>
+                <h2>Subject scores and time spent</h2>
+                {allSubjects.map((s) => {
+                  const rows = published.filter(
+                    (a) => a.paper.subjectId === s.id,
+                  );
+                  if (!rows.length) return null;
+                  return (
+                    <article key={s.id}>
+                      <h3>{s.name}</h3>
+                      <p>
+                        {Math.round(
+                          rows.reduce(
+                            (sum, a) => sum + a.result.percentage,
+                            0,
+                          ) / rows.length,
+                        )}
+                        % across {rows.length} tests ·{" "}
+                        {Math.round(
+                          rows.reduce(
+                            (sum, a) =>
+                              sum +
+                              Math.max(
+                                0,
+                                Date.parse(a.submittedAt) -
+                                  Date.parse(a.startedAt),
+                              ),
+                            0,
+                          ) / 60000,
+                        )}{" "}
+                        minutes including upload time
+                      </p>
+                    </article>
+                  );
+                })}
                 {history(published)}
               </>
             )}
@@ -692,6 +749,42 @@ export function BoardWorkspace(props: Props) {
                 <p>
                   {board} · Class 10 · {session} · {user.email}
                 </p>
+                {learning && (
+                  <form
+                    key={selected.join()}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const ids = new FormData(e.currentTarget).getAll(
+                        "subjects",
+                      );
+                      try {
+                        await api.boardLearning(portal, false, {
+                          action: "subjects",
+                          ids,
+                        });
+                        await reload();
+                      } catch (err: any) {
+                        fail(err.message);
+                      }
+                    }}
+                  >
+                    <h3>My subjects</h3>
+                    <p>Leave all unchecked to follow the full syllabus.</p>
+                    {allSubjects.map((s) => (
+                      <label className="bw-row" key={s.id}>
+                        <input
+                          name="subjects"
+                          type="checkbox"
+                          value={s.id}
+                          defaultChecked={selected.includes(s.id)}
+                        />
+                        {s.name}
+                      </label>
+                    ))}
+                    <button className="primary">Save subjects</button>
+                  </form>
+                )}
+                {failure && <p role="alert">{failure}</p>}
                 <button onClick={props.profile}>Edit profile & settings</button>
               </article>
             )}
@@ -768,6 +861,16 @@ export function BoardWorkspace(props: Props) {
                     {result.result.percentage}%
                   </h3>
                   <p>{result.evaluation.overallFeedback}</p>
+                  {["CORRECT", "INCORRECT", "UNATTEMPTED"].map((status) => (
+                    <p key={status}>
+                      {status} ·{" "}
+                      {
+                        result.evaluation.questionMarks.filter(
+                          (m: any) => m.status === status,
+                        ).length
+                      }
+                    </p>
+                  ))}
                   {result.evaluation.questionMarks.map((m: any) => (
                     <p key={m.id}>
                       Q{m.question.questionNumber} · {m.obtainedMarks}/

@@ -1,3 +1,4 @@
+import {BoardLearningAdmin} from './BoardLearningAdmin'
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { UpBoardLiveMonitoring } from './UpBoardLiveMonitoring';
@@ -24,7 +25,7 @@ const fromIstInput = (value: string) => value ? new Date(`${value}:00+05:30`).to
 
 const blank = (subjectId = '', registrationRequired = true) => ({
   subjectId, subjectName: '', title: '', paperCode: '', examinationYear: 2026, paperType: 'MODEL_PAPER', examinationMode: 'WRITTEN', chapter: '', medium: 'HINDI',
-  maximumMarks: 70, readingTimeMinutes: 15, durationMinutes: 195, finalUploadWindowSeconds: 120,
+  maximumMarks: 70, readingTimeMinutes: 15, durationMinutes: 195, uploadGraceMinutes:0, finalUploadWindowSeconds: 120,
   scheduledStartAt: '', submissionDeadlineAt: '', registrationOpenAt: '', registrationCloseAt: '', registrationRequired, cameraMonitoringEnabled: false, instructions: '', accessType: 'free',
   allowPaperDownload: false, allowFractionalMarks: false, passPercentage: 33, negativeMarkingEnabled: false, negativeMarks: 0, questions: [] as any[],
 });
@@ -151,7 +152,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
       scheduledStartAt: toIstInput(next.scheduledStartAt),
       submissionDeadlineAt: toIstInput(next.submissionDeadlineAt),
       registrationOpenAt: toIstInput(next.registrationOpenAt),
-      registrationCloseAt: toIstInput(next.registrationCloseAt),
+      registrationCloseAt: toIstInput(next.registrationCloseAt),answerKeyReleaseAt:toIstInput(next.answerKeyReleaseAt),
       instructions: (next.instructions || []).join('\n'), questions: next.questions || [],
     });
     setRetryFiles({});
@@ -204,10 +205,10 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     scheduledStartAt: fromIstInput(values.scheduledStartAt),
     submissionDeadlineAt: fromIstInput(values.submissionDeadlineAt),
     registrationOpenAt: fromIstInput(values.registrationOpenAt),
-    registrationCloseAt: fromIstInput(values.registrationCloseAt),
+    registrationCloseAt: fromIstInput(values.registrationCloseAt),answerKeyReleaseAt:fromIstInput(values.answerKeyReleaseAt),
     registrationRequired: Boolean(values.registrationRequired),
     maximumMarks: Number(values.maximumMarks), durationMinutes: Number(values.durationMinutes),
-    readingTimeMinutes: Number(values.readingTimeMinutes), finalUploadWindowSeconds: Number(values.finalUploadWindowSeconds),
+    readingTimeMinutes: Number(values.readingTimeMinutes), finalUploadWindowSeconds: Number(values.finalUploadWindowSeconds), uploadGraceMinutes:Number(values.uploadGraceMinutes||0),
     examinationYear: Number(values.examinationYear), passPercentage: Number(values.passPercentage), negativeMarks: Number(values.negativeMarks || 0),
     questions: (values.questions || []).map((question: any, index: number) => ({ ...question, questionNumber: String(question.questionNumber || index + 1), maximumMarks: Number(question.maximumMarks || 1), correctOption: String(question.correctOption || '').toUpperCase() })),
   });
@@ -433,7 +434,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     scheduledStartAt: item.scheduledStartAt || null,
     submissionDeadlineAt: item.submissionDeadlineAt || null,
     registrationOpenAt: item.registrationOpenAt || null,
-    registrationCloseAt: item.registrationCloseAt || null,
+    registrationCloseAt: item.registrationCloseAt || null,answerKeyReleaseAt:item.answerKeyReleaseAt||null,
     registrationRequired: item.registrationRequired !== false,
     questions: item.questions || [],
   });
@@ -553,7 +554,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
     ['subjectId', 'Subject'], ['subjectName', 'Subject name (fallback if list is empty)'], ['title', 'Question paper title'], ['paperCode', 'Paper code'], ['chapter', 'Chapter / unit'],
     ['examinationYear', 'Examination year'], ['maximumMarks', 'Maximum marks'],
     ['readingTimeMinutes', 'Reading time (minutes)'], ['durationMinutes', 'Total duration (minutes)'],
-    ['finalUploadWindowSeconds', 'Final upload window (seconds)'],
+    ['finalUploadWindowSeconds', 'Final upload window (seconds)'],['uploadGraceMinutes','Upload-only grace (0–60 minutes)'],
   ];
   const uploadOpensAt = form.submissionDeadlineAt
     ? toIstInput(new Date(new Date(`${form.submissionDeadlineAt}:00+05:30`).getTime() - Number(form.finalUploadWindowSeconds || 0) * 1_000))
@@ -562,9 +563,11 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
   const importButton = <div className="flex flex-wrap justify-end gap-2">{paper?.questionPaperAvailable && <button type="button" onClick={() => void importQuestionsFromPdf()} disabled={busy} className="rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract questions from uploaded PDF</button>}{paper?.answerKeyAvailable && <button type="button" onClick={() => void importAnswersFromPdf()} disabled={busy} className="rounded bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract answers from uploaded PDF</button>}</div>;
   if (monitoringPaper && portal === 'up-board-class-10') return <UpBoardLiveMonitoring paper={monitoringPaper} onBack={() => setMonitoringPaper(null)} />;
   if (portal === 'up-board-class-10' && managementSection === 'weekly') return <UpBoardWeeklyManager papers={papers} onBack={() => setManagementSection('papers')} onReload={onReload} />;
-  if (portal === 'up-board-class-10' && managementSection === 'notes') return <UpBoardNotesManager subjects={subjects} onBack={() => setManagementSection('papers')} />;
+  if (managementSection === 'notes') return <UpBoardNotesManager portal={portal} subjects={subjects} onBack={() => setManagementSection('papers')} />;
   return <div className="space-y-5">
     {portal === 'up-board-class-10' && <nav className="flex flex-wrap gap-2 rounded-xl bg-white p-2 ring-1 ring-slate-200"><button onClick={() => setManagementSection('papers')} className="rounded-lg bg-[#111B35] px-3 py-2 text-sm font-bold text-white">Question Paper Bank</button><button onClick={() => setManagementSection('weekly')} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Weekly Test Management</button><button onClick={() => setManagementSection('notes')} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Study Notes Management</button></nav>}
+    <BoardLearningAdmin key={portal} {...{portal,subjects,submissions}}/>
+    {portal==='cbse-class-10'&&<button onClick={()=>setManagementSection('notes')}>Study Notes Management</button>}
     {loadError && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span>{loadErrors && <span className="ml-2 text-xs">{Object.entries(loadErrors).map(([name, message]) => `${name}: ${message}`).join(' · ')}</span>}{onRetry && <button type="button" onClick={() => void onRetry()} className="ml-3 rounded border border-red-300 bg-white px-3 py-1 font-bold">Retry subjects and papers</button>}</div>}
     {isLoading && <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">Loading examination data… available records remain usable while the dashboard refreshes.</div>}
     {!subjects.length && !loadError && !isLoading && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">No subjects are available yet. Create one or retry before creating a paper.</div>}
@@ -593,6 +596,7 @@ export function UpBoardPaperEditor({ portal = 'up-board-class-10', subjects, pap
           <label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" readOnly={portal === 'up-board-class-10' && form.examinationMode === 'WRITTEN_MCQ'} value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm read-only:bg-slate-50" /></label>
           <label className="text-sm font-semibold text-slate-700">Registration opens (IST)<input type="datetime-local" value={form.registrationOpenAt} onChange={(event) => set('registrationOpenAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
           <label className="text-sm font-semibold text-slate-700">Registration closes (IST)<input type="datetime-local" value={form.registrationCloseAt} onChange={(event) => set('registrationCloseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
+          <label className="text-sm font-semibold text-slate-700">Answer key release (IST)<input type="datetime-local" value={form.answerKeyReleaseAt||''} onChange={(event) => set('answerKeyReleaseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
         </div>
         {uploadOpensAt && <p className="mt-2 text-xs font-medium text-slate-600">Final PDF upload opens at <b>{uploadOpensAt.replace('T', ' ')} IST</b> and the deadline is calculated from the selected duration.</p>}
         {portal === 'up-board-class-10' && <label className="mt-4 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-950"><input type="checkbox" checked={Boolean(form.cameraMonitoringEnabled)} onChange={(event) => set('cameraMonitoringEnabled', event.target.checked)} /><span><b>Live Camera Monitoring</b><span className="ml-2 font-normal text-emerald-800">Ask the student for consent and show a live video preview to authorised administrators. No audio, recording or storage.</span></span></label>}

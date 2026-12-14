@@ -362,3 +362,31 @@
     width: 100%;
   }
 }
+
+.bw .welcome h1 {
+  color: #fff;
+}
+.bw progress {
+  accent-color: #2563eb;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.bw progress::-webkit-progress-bar {
+  background: #e8eef6;
+}
+.bw progress::-webkit-progress-value {
+  background: #2563eb;
+}
+.bw .bw-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+}
+.bw .bottom button.current {
+  color: #174fc4;
+  background: #edf4ff;
+}
+.bw footer button {
+  text-transform: capitalize;
+}

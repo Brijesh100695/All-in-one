@@ -17,6 +17,67 @@ const kinds = [
   "Video",
   "Daily quiz",
 ];
+// A released mistake is derived each time, so withdrawing a result or moving
+// the release date immediately removes access, including on reattempt.
+async function releasedMistakes(
+  userId: string,
+  board: BoardAssignment,
+  id?: string,
+) {
+  const now = new Date();
+  const marks = await prisma.boardQuestionMark.findMany({
+    where: {
+      id,
+      status: "INCORRECT",
+      evaluation: {
+        status: "PUBLISHED",
+        attempt: {
+          userId,
+          status: "RESULT_PUBLISHED",
+          paper: {
+            board,
+            status: "PUBLISHED",
+            answerKeyReleaseAt: { lte: now },
+          },
+        },
+      },
+    },
+    include: {
+      question: true,
+      evaluation: { include: { attempt: { include: { paper: true } } } },
+    },
+  });
+  return marks.flatMap((m) => {
+    const p = m.evaluation.attempt.paper,
+      q = m.question;
+    if (
+      q.paperId !== p.id ||
+      !q.correctOption ||
+      (p.scheduledStartAt &&
+        +now <
+          Math.max(
+            +p.scheduledStartAt + p.durationMinutes * 60000,
+            Number(p.submissionDeadlineAt),
+          ))
+    )
+      return [];
+    return [
+      {
+        id: "exam-" + m.id,
+        subjectId: p.subjectId,
+        chapter: p.chapter || p.title,
+        title: q.title,
+        kind: "MCQ",
+        medium: p.medium,
+        options: [q.optionA, q.optionB, q.optionC, q.optionD],
+        answer: q.correctOption,
+        explanation: m.remarks || "",
+        original: m.studentAnswer,
+        createdAt: m.createdAt,
+      },
+    ];
+  });
+}
 export function registerLearning(
   router: Router,
   scope: (req: Request) => BoardAssignment,
@@ -103,12 +164,10 @@ export function registerLearning(
       (["Video", "Diagram"].includes(kind) &&
         !/^https:\/\/[^\s]+$/.test(answer))
     )
-      return void res
-        .status(400)
-        .json({
-          error:
-            "Check chapter, title, session and answer. MCQs need four options and A–D. Links must use HTTPS.",
-        });
+      return void res.status(400).json({
+        error:
+          "Check chapter, title, session and answer. MCQs need four options and A–D. Links must use HTTPS.",
+      });
     res.json(
       id
         ? await prisma.boardLesson.update({ where: { id }, data })
@@ -119,7 +178,8 @@ export function registerLearning(
     const board = scope(req),
       userId = req.user!.id;
     const term = await prisma.boardTerm.findUnique({ where: { board } });
-    const [lessons, activity, notes] = await Promise.all([
+    const [mistakes, lessons, activity, notes] = await Promise.all([
+      releasedMistakes(userId, board),
       prisma.boardLesson.findMany({
         where: {
           subject: { board, isEnabled: true },
@@ -153,6 +213,7 @@ export function registerLearning(
       activity.filter((a) => a.action === "answer").map((a) => a.resource),
     );
     res.json({
+      mistakes,
       term,
       notes,
       activity,
@@ -171,14 +232,43 @@ export function registerLearning(
       action = text(req.body.action),
       value = text(req.body.value, 1000);
     const term = await prisma.boardTerm.findUnique({ where: { board } });
-    const lesson = await prisma.boardLesson.findFirst({
-      where: {
-        id: resource,
-        session: term?.session || "",
-        published: true,
-        subject: { board, isEnabled: true },
-      },
-    });
+    if (action === "subjects") {
+      const selected = Array.isArray(req.body.ids)
+        ? [
+            ...new Set<string>(
+              req.body.ids.filter((v: unknown) => typeof v === "string"),
+            ),
+          ]
+        : [];
+      if (
+        selected.length > 50 ||
+        (await prisma.boardSubject.count({
+          where: { board, isEnabled: true, id: { in: selected } },
+        })) !== selected.length
+      )
+        return void res.status(400).json({ error: "Invalid subjects." });
+      return void res.json(
+        await prisma.boardActivity.create({
+          data: {
+            userId,
+            board,
+            action,
+            resource: "profile",
+            value: JSON.stringify(selected),
+          },
+        }),
+      );
+    }
+    const lesson = resource.startsWith("exam-")
+      ? (await releasedMistakes(userId, board, resource.slice(5)))[0]
+      : await prisma.boardLesson.findFirst({
+          where: {
+            id: resource,
+            session: term?.session || "",
+            published: true,
+            subject: { board, isEnabled: true },
+          },
+        });
     if (
       !lesson &&
       !(await prisma.boardStudyNote.findFirst({

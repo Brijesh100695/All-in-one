@@ -8,11 +8,17 @@ const day = (d: number) => Math.floor((d + 19800000) / 86400000);
 export function learningStats(data: any, attempts: any[], now: number) {
   const list: any[] = [...(data?.lessons || []), ...(data?.notes || [])];
   const activity: any[] = data?.activity || [];
-  const chapter = (id: string) => list.find((l) => l.id === id);
-  const history = (c: string) =>
-    activity.filter(
-      (a) => chapter(a.resource) && key(chapter(a.resource)) === c,
-    );
+  const byId = new Map(list.map((l) => [l.id, l]));
+  const chapter = (id: string) => byId.get(id);
+  const grouped = new Map<string, any[]>();
+  for (const a of activity) {
+    const item = chapter(a.resource);
+    if (!item) continue;
+    const c = key(item);
+    if (!grouped.has(c)) grouped.set(c, []);
+    grouped.get(c)!.push(a);
+  }
+  const history = (c: string) => grouped.get(c) || [];
   const complete = (c: string) =>
     history(c).find((a) => ["complete", "reopen"].includes(a.action))
       ?.action === "complete";
@@ -36,6 +42,7 @@ export function learningStats(data: any, attempts: any[], now: number) {
   };
   return {
     list,
+    mistakes: data?.mistakes || [],
     activity,
     chapters,
     complete,
@@ -69,7 +76,22 @@ export function BoardLearning({
     [deadline, setDeadline] = useState(0),
     [answers, setAnswers] = useState<Record<string, string>>({}),
     [preview, setPreview] = useState("");
-  const { list, activity, chapters, complete, accuracy } = stats;
+  const { chapters, complete, accuracy } = stats;
+  const list = page === 11 ? [...stats.list, ...stats.mistakes] : stats.list;
+  const activity =
+    page === 11
+      ? [
+          ...stats.activity,
+          ...stats.mistakes.map((m: any) => ({
+            resource: m.id,
+            id: m.id,
+            action: "answer",
+            value: m.original,
+            correct: false,
+            createdAt: m.createdAt,
+          })),
+        ]
+      : stats.activity;
   useEffect(() => {
     const item = sessionStorage.getItem("board-focus");
     sessionStorage.removeItem("board-focus");
@@ -372,6 +394,13 @@ export function BoardLearning({
                     {l.kind || "Study Notes"} · {l.medium} {l.difficulty}
                   </small>
                   <h3>{l.title}</h3>
+                  {page === 11 && (
+                    <p>
+                      Original response · {history.at(-1)?.value} ·{" "}
+                      {history.filter((a: any) => a.correct === false).length}{" "}
+                      incorrect attempts
+                    </p>
+                  )}
                   <p>{l.description}</p>
                   {!l.kind ? (
                     <button
