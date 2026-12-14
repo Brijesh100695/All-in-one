@@ -183,6 +183,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
   }
 
   if (!response.ok) {
+    if(response.status>=500 && /^\/(up-board|cbse)-class-10\//.test(endpoint))throw new Error(data.error || 'Board service unavailable. Please retry.');
     if (response.status >= 500 && API_BASE.includes('onrender.com')) {
       throw new Error('The Render backend is temporarily unavailable. Wait a few seconds for it to wake up, then try again.');
     }
@@ -1141,6 +1142,10 @@ export const api = {
   },
 
   // Board Class 10 written-practice portals (separate from CBT APIs).
+  boardLearning:(portal:string,admin=false,body?:unknown)=>request<any>(`/${portal}/${admin?'admin/':''}learning`,body?{method:'POST',body:JSON.stringify(body)}:{}),
+  boardResource:(portal:string,id:string,kind:string)=>request<any>(`/${portal}/papers/${id}/resource/${kind}`),
+  boardNote:(portal:string,id:string)=>request<any>(`/${portal}/notes/${id}/file`),
+  unpublishBoardResult:(portal:string,id:string)=>request<any>(`/${portal}/admin/submissions/${id}/unpublish`,{method:'POST'}),
   getBoardPublic: (portal = 'up-board-class-10') => request<any>(`/${portal}/public`),
   getBoardPapers: (portal = 'up-board-class-10', params?: { type?: string; subjectId?: string }) => request<any>(`/${portal}/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
   getBoardAttempts: (portal = 'up-board-class-10') => request<any>(`/${portal}/attempts`),
@@ -1215,19 +1220,19 @@ export const api = {
   cancelUpBoardWeeklyTest: (id: string, reason?: string) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getUpBoardNotes: (params?: { subjectId?: string; chapter?: string; search?: string }) => request<any>(`/up-board-class-10/notes?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
   getUpBoardNoteUrl: (id: string) => request<any>(`/up-board-class-10/notes/${id}/file`),
-  getUpBoardAdminNotes: () => request<any>('/up-board-class-10/admin/notes'),
-  createUpBoardNote: (data: any) => request<any>('/up-board-class-10/admin/notes', { method: 'POST', body: JSON.stringify(data) }),
-  updateUpBoardNote: (id: string, data: any) => request<any>(`/up-board-class-10/admin/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
-  deleteUpBoardNote: (id: string) => request<void>(`/up-board-class-10/admin/notes/${id}`, { method: 'DELETE' }),
-  uploadUpBoardNotePdf: (id: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
-    const xhr = new XMLHttpRequest(); xhr.open('POST', `${API_BASE}/up-board-class-10/admin/notes/${id}/pdf/upload`);
+  getUpBoardAdminNotes: (portal='up-board-class-10') => request<any>(`/${portal}/admin/notes`),
+  createUpBoardNote: (portal:string,data: any) => request<any>(`/${portal}/admin/notes`, { method: 'POST', body: JSON.stringify(data) }),
+  updateUpBoardNote: (portal:string,id: string, data: any) => request<any>(`/${portal}/admin/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  deleteUpBoardNote: (portal:string,id: string) => request<void>(`/${portal}/admin/notes/${id}`, { method: 'DELETE' }),
+  uploadUpBoardNotePdf: (portal:string,id: string, file: File, onProgress?: (percent: number) => void) => new Promise<any>((resolve, reject) => {
+    const xhr = new XMLHttpRequest(); xhr.open('POST', `${API_BASE}/${portal}/admin/notes/${id}/pdf/upload`);
     const token = getStoredToken(); if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`); xhr.setRequestHeader('Content-Type', 'application/pdf'); xhr.setRequestHeader('X-Board-Filename', file.name);
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100)); };
     xhr.onerror = () => reject(new Error('Study-note upload failed. Please retry.'));
     xhr.onload = () => { try { const body = JSON.parse(xhr.responseText || '{}'); if (xhr.status >= 200 && xhr.status < 300) resolve(body); else reject(new Error(body.error || `Upload failed (${xhr.status}).`)); } catch { reject(new Error('Upload response was invalid.')); } };
     xhr.send(file);
   }),
-  getUpBoardAdminNoteUrl: (id: string) => request<any>(`/up-board-class-10/admin/notes/${id}/file`),
+  getUpBoardAdminNoteUrl: (portal:string,id: string) => request<any>(`/${portal}/admin/notes/${id}/file`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
   getUpBoardCameraSessions: (paperId: string) => request<any>(`/up-board-class-10/admin/papers/${paperId}/camera/sessions`),
   answerUpBoardCameraSession: (sessionId: string, answer: string) => request<any>(`/up-board-class-10/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),

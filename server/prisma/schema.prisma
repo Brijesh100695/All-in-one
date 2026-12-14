@@ -24,6 +24,7 @@ enum BoardAssignment {
 }
 
 model User {
+  boardActivity BoardActivity[]
   id              String        @id @default(cuid())
   email           String        @unique
   passwordHash    String?
@@ -462,6 +463,7 @@ model SubscriptionPlan {
 // ============================================================================
 
 model BoardSubject {
+  lessons BoardLesson[]
   id                   String           @id @default(cuid())
   board                BoardAssignment  @default(UP_BOARD_CLASS_10)
   code                 String
@@ -545,6 +547,7 @@ model BoardExamPaper {
 // private object storage; PostgreSQL contains the scoped object key and safe
 // metadata, never a public URL.
 model BoardStudyNote {
+  medium String @default("BILINGUAL")
   id          String          @id @default(cuid())
   board       BoardAssignment @default(UP_BOARD_CLASS_10)
   subjectId   String
@@ -1091,4 +1094,41 @@ model LiveTestNotification {
 
   @@index([scheduleId])
   @@index([userId])
+}
+
+model BoardTerm {
+  board BoardAssignment @id
+  session String
+  examAt DateTime?
+}
+
+model BoardLesson {
+  id String @id @default(cuid())
+  subjectId String
+  subject BoardSubject @relation(fields:[subjectId],references:[id])
+  session String
+  chapter String
+  medium String
+  kind String
+  title String
+  difficulty String
+  options String[]
+  answer String
+  explanation String
+  published Boolean @default(false)
+  @@index([subjectId,session,published])
+}
+
+model BoardActivity {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  board BoardAssignment
+  resource String
+  action String
+  value String
+  correct Boolean?
+  createdAt DateTime @default(now())
+  @@index([userId,board,createdAt])
+  @@index([board,action])
 }
