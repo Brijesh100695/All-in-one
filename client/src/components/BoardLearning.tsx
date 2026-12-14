@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { api } from "../api";
-import { BookOpen, Bookmark, CheckCircle } from "lucide-react";
+import {BookOpen, Bookmark, CheckCircle, Calculator,FlaskConical,Globe,Languages,Palette} from "lucide-react";
 
 const unique = (a: string[]) => [...new Set(a)];
 const key = (l: any) => JSON.stringify([l.subjectId, l.chapter]);
@@ -22,7 +22,8 @@ export function learningStats(data: any, attempts: any[], now: number) {
   const complete = (c: string) =>
     history(c).find((a) => ["complete", "reopen"].includes(a.action))
       ?.action === "complete";
-  const chapters = unique(list.map(key));
+  const chapterList=(data?.chapters||[]).map((c:any)=>({...c,chapter:c.title}))
+  const chapters = unique([...chapterList,...list].map(key));
   const days = new Set(
     [
       ...activity
@@ -44,7 +45,7 @@ export function learningStats(data: any, attempts: any[], now: number) {
     list,
     mistakes: data?.mistakes || [],
     activity,
-    chapters,
+    chapters,chapterList,
     complete,
     streak,
     accuracy,
@@ -135,11 +136,12 @@ export function BoardLearning({
   const cards = (
     <div className="bw-grid">
       {subjects.map((s: any) => {
+        const Icon=({BookOpen,Calculator,FlaskConical,Globe,Languages,Palette} as any)[s.icon]||BookOpen
         const units = chapters.filter((c: string) => JSON.parse(c)[0] === s.id),
           done = units.filter(complete).length;
         return (
           <article key={s.id}>
-            <BookOpen />
+            <Icon />
             <h3>{s.name}</h3>
             {units.length ? (
               <>
@@ -260,12 +262,14 @@ export function BoardLearning({
   if (page === 1 && !subject) return cards;
   const resources = ["Revision", "Video", "Diagram", "Formula"];
   const quiz = list.filter((l: any) => l.kind === "Daily quiz");
+  const todays=quiz.filter((q:any)=>q.quizDate)
+
   const rows = list.filter(
     (l: any) =>
       (page === 1 ||
         (page === 2 && !l.kind) ||
         (page === 3 && l.kind && !resources.includes(l.kind)) ||
-        (page === 15 && l === quiz[day(now) % quiz.length]) ||
+        (page === 15 && (todays.length?todays.includes(l):l === quiz[day(now) % quiz.length])) ||
         (page === 11 &&
           activity.some(
             (a: any) => a.resource === l.id && a.correct === false,
@@ -294,6 +298,7 @@ export function BoardLearning({
   );
   return (
     <>
+      {page===1&&<div className="bw-row">{stats.chapterList.filter((c:any)=>c.subjectId===subject).map((c:any)=><button key={c.id} className={chapter===c.title?'primary':''} onClick={()=>setChapter(chapter===c.title?'':c.title)}>{c.title} · {c.medium}</button>)}</div>}
       {page !== 15 && (
         <div className="bw-row">
           <select

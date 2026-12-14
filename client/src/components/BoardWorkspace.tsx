@@ -1,3 +1,4 @@
+import {BoardSupport} from './BoardSupport'
 import { BoardSchedule, BoardBilling } from "./BoardSchedule";
 import { BoardLearning, learningStats } from "./BoardLearning";
 import { api } from "../api";
@@ -169,6 +170,9 @@ export function BoardWorkspace(props: Props) {
     [year, selectYear] = useState(""),
     [tab, select] = useState(0),
     [confirm, inspect] = useState<any>(null);
+  const hidden:string[]=data?.settings?.hidden||[]
+  const available=(i:number)=>!hidden.includes(({2:'notes',3:'practice',4:'live',5:'mock',6:'written',7:'papers',15:'quiz'} as Record<number,string>)[i])
+  useEffect(()=>{if(data?.settings?.language) setLanguage(data.settings.language)},[data?.settings?.language])
   const names = language === "hi" ? hindi : labels;
   const go = (id: number) => {
     location.hash = "/" + portal + "/" + routes[id];
@@ -223,6 +227,7 @@ export function BoardWorkspace(props: Props) {
     (s) => !selected.length || selected.includes(s.id),
   );
   const notices = [
+  ...(learning?.notices||[]).map((n:any)=>n.title+' · '+n.message),
     ...(learning?.notes || [])
       .slice(0, 2)
       .map((n: any) => "Study Notes · " + n.title),
@@ -409,6 +414,7 @@ export function BoardWorkspace(props: Props) {
     selected.length
       ? {
           ...learning,
+          chapters:learning.chapters?.filter((c:any)=>selected.includes(c.subjectId)),
           lessons: learning.lessons.filter((l: any) =>
             selected.includes(l.subjectId),
           ),
@@ -486,7 +492,7 @@ export function BoardWorkspace(props: Props) {
               </button>
               {!closed.includes(i) &&
                 names.map((name, j) => {
-                  const Icon = icons[j];
+                  if(!available(j))return null;const Icon = icons[j];
                   return (
                     j >= bounds[i] &&
                     j < bounds[i + 1] && (
@@ -556,6 +562,8 @@ export function BoardWorkspace(props: Props) {
                     {language === "hi" ? "स्वागत है" : "Welcome back"},{" "}
                     {user.name}
                   </h1>
+                  {learning?.planRequired && <small className="block">Open Plans &amp; Subscription to unlock study materials and exams.</small>}
+                  {data.settings?.welcome&&<small className="block">{data.settings.welcome}</small>}
                   {term?.examAt && Date.parse(term.examAt) > now && (
                     <small>
                       {Math.ceil((Date.parse(term.examAt) - now) / 86400000)}{" "}
@@ -593,7 +601,7 @@ export function BoardWorkspace(props: Props) {
                 </div>
                 <h2>Quick Access</h2>
                 <div className="quick">
-                  {[2, 5, 6, 7, 15, 9].map((i) => {
+                  {[2, 5, 6, 7, 15, 9].filter(available).map((i) => {
                     const Icon = icons[i];
                     return (
                       <button key={i} onClick={() => go(i)}>
@@ -614,6 +622,7 @@ export function BoardWorkspace(props: Props) {
                 <h2>Recent Results</h2>
                 {history(published.slice(0, 2))}
                 <h2>Important Notices</h2>
+                {(learning?.notices||[]).map((n:any)=><p key={n.id}><strong>{n.title}</strong> · {n.message}</p>)}
                 <p>{data.portal.officialNotice || "No new announcements."}</p>
                 <h2>Recent Activity</h2>
                 {history(attempts.slice(0, 3))}
@@ -621,8 +630,8 @@ export function BoardWorkspace(props: Props) {
             ) : (
               <h1>{names[page] || "Daily Quiz"}</h1>
             )}
-            {[1, 2, 3, 10, 11, 15].includes(page) && subjectCards}
-            {page >= 4 && page <= 8 && (
+            {!available(page)&&<p>This feature is currently unavailable.</p>} {available(page)&&[1, 2, 3, 10, 11, 15].includes(page) && subjectCards}
+            {available(page)&&page >= 4 && page <= 8 && (
               <>
                 <div className="bw-row">
                   {tabs.map((t, i) => (
@@ -788,7 +797,7 @@ export function BoardWorkspace(props: Props) {
                 <button onClick={props.profile}>Edit profile & settings</button>
               </article>
             )}
-            {page === 14 && (
+            {page===14&&<BoardSupport portal={portal}/>}{page === 14 && (
               <article>
                 {[
                   [
@@ -905,7 +914,7 @@ export function BoardWorkspace(props: Props) {
       </main>
       <div className="bottom mobile">
         {["Home", "Learn", "Exams", "Results", "Profile"].map((t, i) => {
-          const j = [0, 1, 4, 9, 13][i],
+          const j = [0, 1, [4,5,6,7,8].find(available)??8, 9, 13][i],
             Icon = icons[j];
           return (
             <button

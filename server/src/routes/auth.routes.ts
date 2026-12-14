@@ -1,3 +1,4 @@
+import {boardRegistrationOpen} from './board-admin';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
@@ -53,6 +54,7 @@ router.post('/register', async (req: Request, res: Response) => {
       }
     }
 
+    if(requestedBoard&&!await boardRegistrationOpen(requestedBoard))return void res.status(403).json({error:'Registration is closed for this Board.'})
     // Field existence validation
     if (!name || typeof name !== 'string' || !name.trim()) {
       res.status(400).json({ error: 'Full Name is required.' });
@@ -121,7 +123,7 @@ router.post('/register', async (req: Request, res: Response) => {
         role: 'STUDENT',
         studentId,
         targetExamId: targetExamId.trim(),
-        boardAssignment: requestedBoard,
+        boardAssignment: requestedBoard,boardSession:requestedBoard?(await prisma.boardTerm.findUnique({where:{board:requestedBoard}}))?.session||null:null,
         boardAssignedAt: requestedBoard ? authenticatedAt : null,
         referralCode: myReferralCode,
         referredById: referrer ? referrer.id : null,
@@ -488,8 +490,9 @@ router.post('/board-enrollment', authenticate, async (req: Request, res: Respons
   if (!user || user.role !== 'STUDENT') return void res.status(403).json({ error: 'Only student accounts can enroll in a board portal.' });
   if (user.boardAssignment && user.boardAssignment !== board) return void res.status(403).json({ error: `Your account is registered with ${user.boardAssignment === 'UP_BOARD_CLASS_10' ? 'UP Board Class 10' : 'CBSE Board Class 10'}. Please continue to your assigned board.`, assignedBoard: user.boardAssignment });
   const now = new Date();
+  if(!user.boardAssignment&&!await boardRegistrationOpen(board))return void res.status(403).json({error:'Board registration closed.'})
   const updated = user.boardAssignment ? user : await prisma.$transaction(async (tx) => {
-    const next = await tx.user.update({ where: { id: user.id }, data: { boardAssignment: board, boardAssignedAt: now } });
+    const next = await tx.user.update({ where: { id: user.id, boardAssignment:null }, data: { boardAssignment: board, boardAssignedAt: now,boardSession:(await tx.boardTerm.findUnique({where:{board}}))?.session||null } });
     await tx.boardAssignmentAudit.create({ data: { userId: user.id, assignedBoard: board, reason: 'Student-confirmed initial board enrollment' } });
     return next;
   });

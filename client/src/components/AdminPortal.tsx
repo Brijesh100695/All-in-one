@@ -47,7 +47,6 @@ import { AdminLiveTestManager } from './AdminLiveTestManager';
 import { AdminPricingManager } from './AdminPricingManager';
 import { AdminDashboardOverview, AdminSection } from './AdminDashboardOverview';
 import { AdminUpBoardManager } from './AdminUpBoardManager';
-import { UpBoardNotesAdminPage } from './UpBoardExtrasManager';
 
 export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUser }) => {
   const isReviewerOnly = currentUser?.role === 'CONTENT_REVIEWER';
@@ -234,7 +233,6 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
     { id: 'MOCK_TESTS' as const, label: 'Mock test management', icon: FileText, admin: true },
     { id: 'LIVE_TESTS' as const, label: 'Weekly live exams', icon: CalendarDays, admin: true },
     { id: 'UP_BOARD_WRITTEN' as const, label: 'Board Examinations', icon: FilePenLine, admin: true },
-    { id: 'UP_BOARD_NOTES' as const, label: 'UP Board Study Notes', icon: BookOpen, admin: true },
     { id: 'STUDENTS_ACTIVITY' as const, label: 'Students & results', icon: Users },
     { id: 'MONETIZATION' as const, label: 'Pricing & plans', icon: IndianRupee, admin: true },
     { id: 'TRANSACTIONS' as const, label: 'Payment transactions', icon: Receipt, admin: true },
@@ -1016,8 +1014,7 @@ export const AdminPortal: React.FC<{ currentUser?: User | null }> = ({ currentUs
       )}
       {activeTab === 'TRANSACTIONS' && <AdminPricingManager initialTab="TRANSACTIONS" />}
       {activeTab === 'SETTINGS' && <AdminPricingManager initialTab="GATEWAY_CONFIG" />}
-      {activeTab === 'UP_BOARD_WRITTEN' && <AdminUpBoardManager />}
-      {activeTab === 'UP_BOARD_NOTES' && <UpBoardNotesAdminPage onBack={() => navigate('UP_BOARD_WRITTEN')} />}
+      {activeTab === 'UP_BOARD_WRITTEN' && <AdminUpBoardManager onBack={()=>navigate('OVERVIEW')} />}
         </main>
       </div>
     </div>

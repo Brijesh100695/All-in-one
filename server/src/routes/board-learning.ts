@@ -1,8 +1,22 @@
+import {
+  boardDay,
+  visibleChapters,
+  sessionWhere,
+  hasBoardPlan,
+} from "./board-admin";
 import type { Router, Request } from "express";
 import type { BoardAssignment } from "@prisma/client";
 import { prisma } from "../prisma";
 import { requireRole } from "../middleware/auth";
 
+const available = (
+  l: { kind: string; quizDate?: string | null },
+  hidden: string[],
+) =>
+  l.kind === "Daily quiz"
+    ? !hidden.includes("quiz") && (!l.quizDate || l.quizDate === boardDay())
+    : !hidden.includes("practice") ||
+      ["Revision", "Formula", "Diagram", "Video"].includes(l.kind);
 const admin = requireRole(["ADMIN"]);
 const text = (v: unknown, n = 500) =>
   typeof v === "string" ? v.trim().slice(0, n) : "";
@@ -136,7 +150,36 @@ export function registerLearning(
         : [],
       kind = text(b.kind),
       answer = text(b.answer, 4000);
+    const mapped = await prisma.boardChapter.findFirst({
+      where: {
+        subjectId,
+        session: text(b.session, 40),
+        title: text(b.chapter, 180),
+      },
+    });
+    const marks = Number(b.marks ?? 1),
+      previousYear = b.previousYear ? Number(b.previousYear) : null,
+      quizDate = text(b.quizDate, 10) || null;
+    if (
+      !Number.isFinite(marks) ||
+      marks <= 0 ||
+      marks > 1000 ||
+      (previousYear !== null &&
+        (!Number.isInteger(previousYear) ||
+          previousYear < 1900 ||
+          previousYear > 2100)) ||
+      (quizDate && !/^\d{4}-\d{2}-\d{2}$/.test(quizDate)) ||
+      (b.chapterId && mapped?.id !== b.chapterId)
+    )
+      return void res
+        .status(400)
+        .json({ error: "Invalid chapter, marks, year or date." });
     const data = {
+      marks,
+      previousYear,
+      quizDate,
+      chapterId: mapped?.id || null,
+      archived: b.archived === true,
       subjectId,
       chapter: text(b.chapter, 180),
       title: text(b.title, 2000),
@@ -178,12 +221,28 @@ export function registerLearning(
     const board = scope(req),
       userId = req.user!.id;
     const term = await prisma.boardTerm.findUnique({ where: { board } });
+    const session = term?.session || "",
+      hidden: string[] = res.locals.settings.hidden || [];
+    const chapters = await visibleChapters(board, session);
+    const chapterFilter = {
+      OR: [
+        { chapterId: null },
+        { chapterId: { in: chapters.map((c) => c.id) } },
+      ],
+    };
+    const notices = await prisma.boardNotice.findMany({
+      where: { board, session, published: true },
+      orderBy: { updatedAt: "desc" },
+    });
+    const paid = await hasBoardPlan(userId, board);
     const [mistakes, lessons, activity, notes] = await Promise.all([
       releasedMistakes(userId, board),
       prisma.boardLesson.findMany({
         where: {
           subject: { board, isEnabled: true },
           session: term?.session || "",
+          archived: false,
+          ...chapterFilter,
           published: true,
         },
         orderBy: { id: "asc" },
@@ -195,6 +254,9 @@ export function registerLearning(
       prisma.boardStudyNote.findMany({
         where: {
           board,
+          archived: false,
+          AND: [sessionWhere(session), chapterFilter],
+          ...(paid ? {} : { premium: false }),
           isPublished: true,
           subject: { board, isEnabled: true },
         },
@@ -214,15 +276,22 @@ export function registerLearning(
     );
     res.json({
       mistakes,
-      term,
-      notes,
+      chapters,
+      notices,
+      term: term
+        ? { session, examAt: term.examAt, settings: term.settings }
+        : null,
+      planRequired: res.locals.planRequired,
+      notes: res.locals.planRequired || hidden.includes("notes") ? [] : notes,
       activity,
-      lessons: lessons.map((l) =>
-        answered.has(l.id) ||
-        ["Video", "Diagram", "Revision", "Formula"].includes(l.kind)
-          ? l
-          : { ...l, answer: undefined, explanation: undefined },
-      ),
+      lessons: lessons
+        .filter((l) => !res.locals.planRequired && available(l, hidden))
+        .map((l) =>
+          answered.has(l.id) ||
+          ["Video", "Diagram", "Revision", "Formula"].includes(l.kind)
+            ? l
+            : { ...l, answer: undefined, explanation: undefined },
+        ),
     });
   });
   router.post("/learning", async (req, res) => {
@@ -259,22 +328,43 @@ export function registerLearning(
         }),
       );
     }
+    if (res.locals.planRequired)
+      return void res
+        .status(403)
+        .json({ error: "An active Board plan is required." });
+    const chapterIds = (await visibleChapters(board, term?.session || "")).map(
+      (c) => c.id,
+    );
+    const chapterFilter = {
+      OR: [{ chapterId: null }, { chapterId: { in: chapterIds } }],
+    };
     const lesson = resource.startsWith("exam-")
       ? (await releasedMistakes(userId, board, resource.slice(5)))[0]
       : await prisma.boardLesson.findFirst({
           where: {
             id: resource,
+            archived: false,
+            ...chapterFilter,
             session: term?.session || "",
             published: true,
             subject: { board, isEnabled: true },
           },
         });
+    const hidden: string[] = res.locals.settings.hidden || [];
+    if (
+      (lesson && !available(lesson, hidden)) ||
+      (!lesson && hidden.includes("notes"))
+    )
+      return void res.status(404).json({ error: "Resource unavailable." });
     if (
       !lesson &&
       !(await prisma.boardStudyNote.findFirst({
         where: {
           id: resource,
           board,
+          archived: false,
+          AND: [sessionWhere(term?.session || ""), chapterFilter],
+          ...((await hasBoardPlan(userId, board)) ? {} : { premium: false }),
           isPublished: true,
           subject: { board, isEnabled: true },
         },
@@ -297,6 +387,16 @@ export function registerLearning(
       (action === "report" && !value)
     )
       return void res.status(400).json({ error: "Check your response." });
+    if (action === "report")
+      await prisma.boardTicket.create({
+        data: {
+          board,
+          session: term?.session || "",
+          userId,
+          category: "Question",
+          message: resource + " · " + value,
+        },
+      });
     const correct = action === "answer" && mcq ? lesson.answer === value : null;
     res.json(
       await prisma.boardActivity.create({
