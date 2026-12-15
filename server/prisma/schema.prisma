@@ -24,6 +24,10 @@ enum BoardAssignment {
 }
 
 model User {
+  boardSuspended Boolean @default(false)
+  boardSession String?
+  boardTickets BoardTicket[]
+  boardActivity BoardActivity[]
   id              String        @id @default(cuid())
   email           String        @unique
   passwordHash    String?
@@ -462,6 +466,9 @@ model SubscriptionPlan {
 // ============================================================================
 
 model BoardSubject {
+  chapters BoardChapter[]
+  icon String @default("BookOpen")
+  lessons BoardLesson[]
   id                   String           @id @default(cuid())
   board                BoardAssignment  @default(UP_BOARD_CLASS_10)
   code                 String
@@ -481,6 +488,8 @@ model BoardSubject {
 }
 
 model BoardExamPaper {
+  session String?
+  shuffle Boolean @default(false)
   id                   String             @id @default(cuid())
   board                BoardAssignment    @default(UP_BOARD_CLASS_10)
   subjectId            String
@@ -545,6 +554,11 @@ model BoardExamPaper {
 // private object storage; PostgreSQL contains the scoped object key and safe
 // metadata, never a public URL.
 model BoardStudyNote {
+  session String?
+  archived Boolean @default(false)
+  premium Boolean @default(false)
+  chapterId String?
+  medium String @default("BILINGUAL")
   id          String          @id @default(cuid())
   board       BoardAssignment @default(UP_BOARD_CLASS_10)
   subjectId   String
@@ -1091,4 +1105,100 @@ model LiveTestNotification {
 
   @@index([scheduleId])
   @@index([userId])
+}
+
+model BoardTerm {
+  settings Json?
+  draft Json?
+  board BoardAssignment @id
+  session String
+  examAt DateTime?
+}
+
+model BoardLesson {
+  marks Float @default(1)
+  quizDate String?
+  previousYear Int?
+  chapterId String?
+  archived Boolean @default(false)
+  id String @id @default(cuid())
+  subjectId String
+  subject BoardSubject @relation(fields:[subjectId],references:[id])
+  session String
+  chapter String
+  medium String
+  kind String
+  title String
+  difficulty String
+  options String[]
+  answer String
+  explanation String
+  published Boolean @default(false)
+  @@index([subjectId,session,published])
+}
+
+model BoardActivity {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  board BoardAssignment
+  resource String
+  action String
+  value String
+  correct Boolean?
+  createdAt DateTime @default(now())
+  @@index([userId,board,createdAt])
+  @@index([board,action])
+}
+
+model BoardChapter {
+  id String @id @default(cuid())
+  subjectId String
+  subject BoardSubject @relation(fields:[subjectId],references:[id])
+  session String
+  title String
+  medium String
+  position Int @default(0)
+  status String @default("DRAFT")
+  @@unique([subjectId,session,title])
+  @@index([session,status])
+}
+
+model BoardTicket {
+  id String @id @default(cuid())
+  board BoardAssignment
+  session String
+  userId String
+  user User @relation(fields:[userId],references:[id])
+  category String
+  message String
+  reply String?
+  status String @default("Open")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([board,session,status])
+  @@index([userId,board])
+}
+
+model BoardNotice {
+  id String @id @default(cuid())
+  board BoardAssignment
+  session String
+  category String
+  title String
+  message String
+  published Boolean @default(false)
+  updatedAt DateTime @updatedAt
+  @@index([board,session,published])
+}
+
+model BoardAudit {
+  id String @id @default(cuid())
+  board BoardAssignment
+  session String
+  actorId String
+  action String
+  target String?
+  createdAt DateTime @default(now())
+  @@index([board,createdAt])
 }
