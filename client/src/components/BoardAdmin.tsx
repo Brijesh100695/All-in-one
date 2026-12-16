@@ -41,7 +41,7 @@ import "./board-admin.css";
 
 const labels = [
   "Admin Dashboard",
-  "Portal Management",
+  "Board & Academic Session",
   "Subjects & Chapters",
   "Study Notes",
   "Question Bank",
@@ -50,16 +50,16 @@ const labels = [
   "Mock Tests",
   "Live Examinations",
   "Written Examinations",
-  "Exam Schedules",
-  "Answer Sheet Evaluation",
+  "Exam Calendar",
+  "Manual Evaluation",
   "Results Management",
   "Performance Analytics",
   "Student Management",
   "Plans & Subscriptions",
-  "Payment History",
+  "Answer Sheet Management",
   "Notices & Notifications",
   "Support Requests",
-  "Board Settings",
+  "Student Dashboard Settings",
   "Activity Logs",
 ];
 const icons = [

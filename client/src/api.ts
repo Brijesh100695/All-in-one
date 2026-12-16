@@ -1221,7 +1221,7 @@ export const api = {
   rescheduleUpBoardWeeklyTest: (id: string, data: any) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/reschedule`, { method: 'POST', body: JSON.stringify(data) }),
   cancelUpBoardWeeklyTest: (id: string, reason?: string) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getUpBoardNotes: (params?: { subjectId?: string; chapter?: string; search?: string }) => request<any>(`/up-board-class-10/notes?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
-  getUpBoardNoteUrl: (id: string) => request<any>(`/up-board-class-10/notes/${id}/file`),
+  getUpBoardNoteUrl: (id: string, download = false) => request<any>(`/up-board-class-10/notes/${id}/file${download ? '?download=1' : ''}`),
   getUpBoardAdminNotes: (portal='up-board-class-10') => request<any>(`/${portal}/admin/notes`),
   createUpBoardNote: (portal:string,data: any) => request<any>(`/${portal}/admin/notes`, { method: 'POST', body: JSON.stringify(data) }),
   updateUpBoardNote: (portal:string,id: string, data: any) => request<any>(`/${portal}/admin/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),

@@ -557,6 +557,10 @@ model BoardStudyNote {
   session String?
   archived Boolean @default(false)
   premium Boolean @default(false)
+  // Reading and downloading are deliberately separate capabilities.  The
+  // object stays private in both cases; a download still requires a fresh,
+  // entitlement-checked signed URL.
+  allowDownload Boolean @default(true)
   chapterId String?
   medium String @default("BILINGUAL")
   id          String          @id @default(cuid())

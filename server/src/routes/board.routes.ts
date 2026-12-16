@@ -184,13 +184,6 @@ function studentPaperStatus(paper: any, attempt: any, now: Date) {
   if (+now < Math.min(+paper.scheduledStartAt+paper.durationMinutes*60000,paper.submissionDeadlineAt?+paper.submissionDeadlineAt:Infinity)||attempt&&+now<+attempt.uploadDeadlineAt) return 'LIVE';
   return 'COMPLETED';
 }
-async function ensureUpBoardScience() {
-  return prisma.boardSubject.upsert({
-    where: { board_code: { board: 'UP_BOARD_CLASS_10', code: '931' } },
-    create: { board: 'UP_BOARD_CLASS_10', code: '931', name: 'Science', nameHindi: 'विज्ञान', displayOrder: 931 },
-    update: {},
-  });
-}
 function assetField(kind: string) {
   const value = cleanText(kind, 40).toUpperCase();
   if (value === 'QUESTION_PAPER') return 'questionPaperKey' as const;
@@ -216,7 +209,6 @@ async function livePortalOrNull(req: Request) {
 router.get('/public', async (req, res) => {
   const term=await prisma.boardTerm.findUnique({where:{board:boardFor(req)}})
   res.locals.session=term?.session||'';res.locals.settings=settingsOf(term)
-  if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience();
   const portal = await livePortalOrNull(req);
   if (!portal) return void res.status(404).json({ error: 'This board written-practice portal is not currently published.' });
   const [subjects, papers] = await Promise.all([
@@ -635,14 +627,19 @@ router.get('/admin/overview', authenticate, requireRole(staffRoles), async (_req
   res.json({ stats: { registeredStudents, totalExaminations, totalSubmissions, pendingEvaluation, evaluatedCopies, publishedResults }, subjectPerformance: bySubject.map((subject) => { const results = subject.papers.flatMap((paper) => paper.attempts.map((a) => a.result).filter(Boolean) as any[]); return { subject: subject.name, submissions: subject.papers.flatMap((p) => p.attempts).length, averagePercentage: results.length ? Number((results.reduce((sum, r) => sum + r.percentage, 0) / results.length).toFixed(2)) : null }; }) });
 });
 
-router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (req, res) => { if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience(); res.json({ subjects: await prisma.boardSubject.findMany({ where: { board: boardFor(req) }, orderBy: { displayOrder: 'asc' } }) }); });
+router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (req, res) => { res.json({ subjects: await prisma.boardSubject.findMany({ where: { board: boardFor(req) }, orderBy: { displayOrder: 'asc' } }) }); });
 router.post('/admin/subjects', authenticate, requireRole(['ADMIN']), async (req, res) => {
-  const code = cleanText(req.body.code, 32).toUpperCase(); const name = cleanText(req.body.name, 100); if (!code || !name) return res.status(400).json({ error: 'Subject code and name are required.' });
-  const subject = await prisma.boardSubject.create({ data: { board: boardFor(req), code, name, icon:cleanText(req.body.icon,32)||'BookOpen',isEnabled:req.body.isEnabled!==false, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject });
+  const board = boardFor(req); const code = cleanText(req.body.code, 32).toUpperCase(); const name = cleanText(req.body.name, 100); if (!code || !name) return res.status(400).json({ error: 'Subject code and name are required.' });
+  // The database's board+code unique key is the final guard.  This check also
+  // prevents accidental duplicate cards with different codes (for example two
+  // differently-cased Science records) without ever mutating data on reads.
+  const duplicate = await prisma.boardSubject.findFirst({ where: { board, OR: [{ code }, { name: { equals: name, mode: 'insensitive' } }] } });
+  if (duplicate) return res.status(409).json({ error: duplicate.code === code ? 'A subject with this code already exists for this board.' : 'A subject with this name already exists for this board.' });
+  try { const subject = await prisma.boardSubject.create({ data: { board, code, name, icon:cleanText(req.body.icon,32)||'BookOpen',isEnabled:req.body.isEnabled!==false, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject }); } catch (error: any) { return res.status(error?.code === 'P2002' ? 409 : 400).json({ error: error?.code === 'P2002' ? 'A subject with this code already exists for this board.' : 'Unable to create subject.' }); }
 });
 router.patch('/admin/subjects/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { const existing = await prisma.boardSubject.findFirst({ where: { id: String(req.params.id), board: boardFor(req) } }); if (!existing) return res.status(404).json({ error: 'Board subject not found.' }); const subject = await prisma.boardSubject.update({ where: { id: existing.id }, data: { ...(req.body.icon?{icon:cleanText(req.body.icon,32)}:{}), ...(req.body.name !== undefined ? { name: cleanText(req.body.name, 100) } : {}), ...(req.body.nameHindi !== undefined ? { nameHindi: cleanText(req.body.nameHindi, 100) || null } : {}), ...(req.body.isEnabled !== undefined ? { isEnabled: Boolean(req.body.isEnabled) } : {}), ...(req.body.isOptional !== undefined ? { isOptional: Boolean(req.body.isOptional) } : {}), ...(req.body.combinationGroup !== undefined ? { combinationGroup: cleanText(req.body.combinationGroup, 100) || null } : {}), ...(req.body.displayOrder !== undefined ? { displayOrder: Number(req.body.displayOrder) } : {}) } }); res.json({ subject }); });
 
-router.get('/admin/papers', authenticate, requireRole(staffRoles), async (req, res) => { if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience(); res.json({ papers: (await prisma.boardExamPaper.findMany({ where: { board: boardFor(req) }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, attempts: { select: { status: true, submittedAt: true } }, _count: { select: { attempts: true, registrations: { where: { status: 'CONFIRMED' } } } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }); });
+router.get('/admin/papers', authenticate, requireRole(staffRoles), async (req, res) => { res.json({ papers: (await prisma.boardExamPaper.findMany({ where: { board: boardFor(req) }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, attempts: { select: { status: true, submittedAt: true } }, _count: { select: { attempts: true, registrations: { where: { status: 'CONFIRMED' } } } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }); });
 function validatePaper(payload: any, board?: string) {
   const maximumMarks = Number(payload.maximumMarks); const durationMinutes = Number(payload.durationMinutes); const accessType = cleanText(payload.accessType).toLowerCase(); const status = cleanText(payload.status).toUpperCase();
   if (!payload.subjectId || !cleanText(payload.title, 180) || !cleanText(payload.paperCode, 64) || !Number.isFinite(maximumMarks) || maximumMarks <= 0 || !Number.isInteger(durationMinutes) || durationMinutes <= 0) throw new Error('Subject, title, paper code, maximum marks and duration are required.');
@@ -902,12 +899,12 @@ router.get('/notes', authenticate, async (req, res) => {
 
   const subjectId = cleanText(req.query.subjectId, 100); const chapter = cleanText(req.query.chapter, 180); const search = cleanText(req.query.search, 120);
   const notes = await prisma.boardStudyNote.findMany({ where: { board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true, ...(subjectId ? { subjectId } : {}), ...(chapter ? { chapter } : {}), ...(search ? { OR: [{ title: { contains: search, mode: 'insensitive' } }, { chapter: { contains: search, mode: 'insensitive' } }, { description: { contains: search, mode: 'insensitive' } }] } : {}) }, include: { subject: true }, orderBy: [{ subject: { displayOrder: 'asc' } }, { chapter: 'asc' }, { title: 'asc' }] });
-  res.json({ notes: notes.map((note) => ({ ...note, pdfAvailable: Boolean(note.pdfKey), pdfKey: undefined })) });
+  res.json({ notes: notes.map((note) => ({ ...note, pdfAvailable: Boolean(note.pdfKey), canDownload: note.allowDownload, pdfKey: undefined })) });
 });
 
 router.get('/notes/:id/file', authenticate, async (req, res) => {
 
-  try { const note = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true } }); if (!note?.pdfKey) return res.status(404).json({ error: 'Published note PDF not found.' }); res.json({ url: presignObject('GET', note.pdfKey, undefined, 300), private: true }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private note storage is unavailable.' }); }
+  try { const note = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true } }); if (!note?.pdfKey) return res.status(404).json({ error: 'Published note PDF not found.' }); if (String(req.query.download || '') === '1' && !note.allowDownload) return res.status(403).json({ error: 'Downloads are disabled for this note.' }); res.json({ url: presignObject('GET', note.pdfKey, undefined, 300), private: true }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private note storage is unavailable.' }); }
 });
 
 router.get('/admin/notes', authenticate, requireRole(staffRoles), async (req, res) => {
@@ -918,12 +915,12 @@ router.get('/admin/notes', authenticate, requireRole(staffRoles), async (req, re
 router.post('/admin/notes', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {  const subjectId = cleanText(req.body.subjectId, 100); const subject = await prisma.boardSubject.findFirst({ where: { id: subjectId, board: boardFor(req) } }); if (!subject) return res.status(403).json({ error: 'Select a subject on this board.' }); const chapter = cleanText(req.body.chapter, 180); const title = cleanText(req.body.title, 180); if (!chapter || !title) throw new Error('Chapter and note title are required.'); const mapped=await prisma.boardChapter.findFirst({where:{subjectId,session:res.locals.session,title:chapter}})
  if(req.body.chapterId&&mapped?.id!==req.body.chapterId)throw new Error('Invalid chapter.')
- const note = await prisma.boardStudyNote.create({ data: { board: boardFor(req),session:res.locals.session||null,chapterId:mapped?.id,premium:req.body.premium===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI'].includes(req.body.medium)?req.body.medium:'BILINGUAL', description: cleanText(req.body.description, 4000) || null, isPublished: false, createdBy: userId(req) }, include: { subject: true } }); res.status(201).json({ note: { ...note, pdfAvailable: false } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create study note.' }); }
+ const note = await prisma.boardStudyNote.create({ data: { board: boardFor(req),session:res.locals.session||null,chapterId:mapped?.id,premium:req.body.premium===true,allowDownload:req.body.allowDownload!==false, subjectId, chapter, title, medium: ['ENGLISH','HINDI'].includes(req.body.medium)?req.body.medium:'BILINGUAL', description: cleanText(req.body.description, 4000) || null, isPublished: false, createdBy: userId(req) }, include: { subject: true } }); res.status(201).json({ note: { ...note, pdfAvailable: false } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create study note.' }); }
 });
 router.patch('/admin/notes/:id', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {  const existing = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req) } }); if (!existing) return res.status(404).json({ error: 'Study note not found.' }); let subjectId = existing.subjectId; if (req.body.subjectId !== undefined) { const subject = await prisma.boardSubject.findFirst({ where: { id: cleanText(req.body.subjectId, 100), board: boardFor(req) } }); if (!subject) return res.status(403).json({ error: 'Select a subject on this board.' }); subjectId = subject.id; } const chapter = req.body.chapter === undefined ? existing.chapter : cleanText(req.body.chapter, 180); const title = req.body.title === undefined ? existing.title : cleanText(req.body.title, 180); if (!chapter || !title) throw new Error('Chapter and note title are required.'); const wantsPublish = req.body.isPublished === undefined ? existing.isPublished : Boolean(req.body.isPublished); if (wantsPublish && !existing.pdfKey) throw new Error('Upload and validate a PDF before publishing notes.'); const mapped=await prisma.boardChapter.findFirst({where:{subjectId,session:res.locals.session,title:chapter}})
  if(req.body.chapterId&&mapped?.id!==req.body.chapterId)throw new Error('Invalid chapter.')
- const note = await prisma.boardStudyNote.update({ where: { id: existing.id }, data: {chapterId:mapped?.id||null,premium:req.body.premium===undefined?existing.premium:req.body.premium===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI','BILINGUAL'].includes(req.body.medium)?req.body.medium:existing.medium, ...(req.body.description !== undefined ? { description: cleanText(req.body.description, 4000) || null } : {}), isPublished: wantsPublish }, include: { subject: true } }); res.json({ note: { ...note, pdfAvailable: Boolean(note.pdfKey) } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to update study note.' }); }
+ const note = await prisma.boardStudyNote.update({ where: { id: existing.id }, data: {chapterId:mapped?.id||null,premium:req.body.premium===undefined?existing.premium:req.body.premium===true,allowDownload:req.body.allowDownload===undefined?existing.allowDownload:req.body.allowDownload===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI','BILINGUAL'].includes(req.body.medium)?req.body.medium:existing.medium, ...(req.body.description !== undefined ? { description: cleanText(req.body.description, 4000) || null } : {}), isPublished: wantsPublish }, include: { subject: true } }); res.json({ note: { ...note, pdfAvailable: Boolean(note.pdfKey) } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to update study note.' }); }
 });
 router.delete('/admin/notes/:id', authenticate, requireRole(['ADMIN']), async (req, res) => {
 

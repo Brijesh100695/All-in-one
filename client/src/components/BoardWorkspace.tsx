@@ -196,6 +196,7 @@ export function BoardWorkspace(props: Props) {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const board = portal.startsWith("cbse") ? "CBSE" : "UP Board";
+  const dashboard = data?.settings?.dashboard || {};
   const allSubjects: any[] = data?.subjects || [];
   const scheduled = papers.filter((p) => p.scheduledStartAt);
   const upcoming = scheduled.filter((p) =>
@@ -558,12 +559,10 @@ export function BoardWorkspace(props: Props) {
                   <small>
                     {board} · Class 10 · {session}
                   </small>
-                  <h1>
-                    {language === "hi" ? "स्वागत है" : "Welcome back"},{" "}
-                    {user.name}
-                  </h1>
+                  <h1>{dashboard.welcomeTitle || (language === "hi" ? "स्वागत है" : "Welcome back")}, {user.name}</h1>
                   {learning?.planRequired && <small className="block">Open Plans &amp; Subscription to unlock study materials and exams.</small>}
                   {data.settings?.welcome&&<small className="block">{data.settings.welcome}</small>}
+                  {dashboard.banner && <small className="block">{dashboard.banner}</small>}
                   {term?.examAt && Date.parse(term.examAt) > now && (
                     <small>
                       {Math.ceil((Date.parse(term.examAt) - now) / 86400000)}{" "}
@@ -601,7 +600,7 @@ export function BoardWorkspace(props: Props) {
                 </div>
                 <h2>Quick Access</h2>
                 <div className="quick">
-                  {[2, 5, 6, 7, 15, 9].filter(available).map((i) => {
+                  {(Array.isArray(dashboard.quickAccess) && dashboard.quickAccess.length ? dashboard.quickAccess.map((route: string) => routes.indexOf(route)).filter((i: number) => i >= 0) : [2, 5, 6, 7, 15, 9]).filter(available).map((i) => {
                     const Icon = icons[i];
                     return (
                       <button key={i} onClick={() => go(i)}>
