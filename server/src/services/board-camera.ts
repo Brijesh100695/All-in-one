@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 /**
- * Ephemeral WebRTC signalling state for UP Board live examinations.
+ * Ephemeral WebRTC signalling state for Board live examinations.
  *
  * Media never passes through or is persisted by the API.  The server only
  * holds SDP offers/answers long enough for the student and authorised admin
@@ -14,7 +14,7 @@ export type CameraSessionStatus = 'WAITING_FOR_ADMIN' | 'ANSWERED' | 'CONNECTED'
 
 export type BoardCameraSession = {
   id: string;
-  board: 'UP_BOARD_CLASS_10';
+  board: 'UP_BOARD_CLASS_10' | 'CBSE_CLASS_10';
   paperId: string;
   attemptId: string;
   studentId: string;
@@ -24,6 +24,7 @@ export type BoardCameraSession = {
   createdAt: string;
   lastSeenAt: string;
   closedAt: string | null;
+  deviceType: 'MOBILE' | 'TABLET' | 'DESKTOP' | 'UNKNOWN';
 };
 
 const sessions = new Map<string, BoardCameraSession>();
@@ -42,29 +43,31 @@ function touch(session: BoardCameraSession) {
   return session;
 }
 
-export function cameraIceServers(): Array<{ urls: string | string[]; username?: string; credential?: string }> {
-  const configured = String(process.env.BOARD_CAMERA_ICE_SERVERS || '').trim();
-  if (configured) {
-    try {
-      const parsed = JSON.parse(configured);
-      if (Array.isArray(parsed) && parsed.length) return parsed.filter((item) => item && (item.urls || item.url));
-    } catch {
-      // Keep the safe public STUN fallback when an optional env value is bad.
-    }
+export function cameraIceServers(sessionTtlSeconds = Math.ceil(SESSION_TTL_MS / 1000)): Array<{ urls: string | string[]; username?: string; credential?: string }> {
+  const stunUrls = String(process.env.BOARD_CAMERA_STUN_URLS || 'stun:stun.l.google.com:19302').split(',').map((url) => url.trim()).filter(Boolean);
+  const turnUrls = String(process.env.BOARD_CAMERA_TURN_URLS || '').split(',').map((url) => url.trim()).filter(Boolean);
+  const turnSecret = String(process.env.BOARD_CAMERA_TURN_SHARED_SECRET || '');
+  // Coturn's REST API format: a temporary username is signed on every config
+  // request. Long-lived TURN credentials are never returned to browsers.
+  if (turnUrls.length && turnSecret) {
+    const username = `${Math.floor(Date.now() / 1000) + Math.max(60, sessionTtlSeconds)}:board-camera`;
+    const credential = crypto.createHmac('sha1', turnSecret).update(username).digest('base64');
+    return [{ urls: stunUrls }, { urls: turnUrls, username, credential }];
   }
-  return [{ urls: 'stun:stun.l.google.com:19302' }];
+  return [{ urls: stunUrls }];
 }
 
-export function createCameraSession(input: { paperId: string; attemptId: string; studentId: string; offer: string }): BoardCameraSession {
+export function createCameraSession(input: { board: BoardCameraSession['board']; paperId: string; attemptId: string; studentId: string; offer: string; deviceType?: BoardCameraSession['deviceType'] }): BoardCameraSession {
   cleanup();
   for (const [id, existing] of sessions) {
     if (existing.attemptId === input.attemptId && !existing.closedAt) sessions.delete(id);
   }
   const now = new Date().toISOString();
   const session: BoardCameraSession = {
-    id: crypto.randomUUID(), board: 'UP_BOARD_CLASS_10', paperId: input.paperId, attemptId: input.attemptId,
+    id: crypto.randomUUID(), board: input.board, paperId: input.paperId, attemptId: input.attemptId,
     studentId: input.studentId, offer: input.offer, answer: null, status: 'WAITING_FOR_ADMIN',
     createdAt: now, lastSeenAt: now, closedAt: null,
+    deviceType: input.deviceType || 'UNKNOWN',
   };
   sessions.set(session.id, session);
   return session;

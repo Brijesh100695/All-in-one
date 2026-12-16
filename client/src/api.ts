@@ -1161,7 +1161,7 @@ export const api = {
   // student clicks Submit; the server validates and persists this snapshot in
   // the same transaction as the final result.
   submitBoardAttempt: (portal: string, attemptId: string, answers?: Record<string, string>) => request<any>(`/${portal}/attempts/${attemptId}/submit`, { method: 'POST', ...(answers ? { body: JSON.stringify({ answers }) } : {}) }),
-  createBoardCameraSession: (portal: string, attemptId: string, offer: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session`, { method: 'POST', body: JSON.stringify({ offer }) }),
+  createBoardCameraSession: (portal: string, attemptId: string, offer: string, deviceType?: 'MOBILE' | 'TABLET' | 'DESKTOP' | 'UNKNOWN') => request<any>(`/${portal}/attempts/${attemptId}/camera/session`, { method: 'POST', body: JSON.stringify({ offer, deviceType }) }),
   getBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`),
   updateBoardCameraSession: (portal: string, attemptId: string, sessionId: string, status: 'CONNECTED' | 'DISCONNECTED' | 'CLOSED') => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   closeBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'DELETE' }),
@@ -1237,6 +1237,9 @@ export const api = {
   }),
   getUpBoardAdminNoteUrl: (portal:string,id: string) => request<any>(`/${portal}/admin/notes/${id}/file`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  getBoardCameraSessions: (portal: string, paperId: string) => request<any>(`/${portal}/admin/papers/${paperId}/camera/sessions`),
+  answerBoardCameraSession: (portal: string, sessionId: string, answer: string) => request<any>(`/${portal}/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),
+  // Legacy aliases retained for existing UP Board routes during rollout.
   getUpBoardCameraSessions: (paperId: string) => request<any>(`/up-board-class-10/admin/papers/${paperId}/camera/sessions`),
   answerUpBoardCameraSession: (sessionId: string, answer: string) => request<any>(`/up-board-class-10/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),

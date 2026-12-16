@@ -46,7 +46,7 @@ export function UpBoardWrittenPortal({ workspace, publicOnly = false, onLogin, p
   const register = async (paper: any) => { if (publicOnly) return onLogin?.(); try { setError(''); setBusyPaperId(paper.id); await api.registerBoardPaper(portal, paper.id); await refresh(); } catch (e: any) { setError(e.message); } finally { setBusyPaperId(''); } };
   const viewResult = async (paper: any) => { try { setError(''); setBusyPaperId(paper.id); const response = await api.getBoardResult(portal, paper.attempt.id); setResult({ paper, ...response }); } catch (e: any) { setError(e.message); } finally { setBusyPaperId(''); } };
   if (session) return <>
-    {portal === 'up-board-class-10' && Boolean(session.paper?.cameraMonitoringEnabled) && !session.attempt?.submittedAt && <div className="fixed bottom-4 right-4 z-50 w-64 max-w-[calc(100vw-2rem)] shadow-xl"><BoardLiveCamera portal={portal} attemptId={session.attempt.id} enabled /></div>}
+    {Boolean(session.paper?.cameraMonitoringEnabled) && !session.attempt?.submittedAt && <div className="fixed bottom-4 right-4 z-50 w-64 max-w-[calc(100vw-2rem)] shadow-xl"><BoardLiveCamera portal={portal} attemptId={session.attempt.id} enabled /></div>}
     {session.paper?.examinationMode === 'ONLINE_MCQ'
       ? <OnlineMcqSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />
       : <WrittenSession portal={portal} session={session} onClose={() => { setSession(null); refresh(); }} />}
