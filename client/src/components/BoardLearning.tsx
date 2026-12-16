@@ -120,8 +120,17 @@ export function BoardLearning({
     setBusy(true);
     setError("");
     try {
-      if (action === "pdf") {
-        setPreview((await api.boardNote(portal, resource)).url);
+      if (action === "pdf" || action === "pdf-download") {
+        const file = await api.boardNote(portal, resource, action === "pdf-download");
+        if (action === "pdf-download") {
+          const link = document.createElement("a");
+          link.href = file.url;
+          link.download = "study-notes.pdf";
+          link.rel = "noreferrer";
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        } else setPreview(file.url);
       } else {
         await api.boardLearning(portal, false, { resource, action, value });
         await refresh();
@@ -408,12 +417,10 @@ export function BoardLearning({
                   )}
                   <p>{l.description}</p>
                   {!l.kind ? (
-                    <button
-                      className="primary"
-                      onClick={() => action(id, "pdf")}
-                    >
-                      Preview / Download PDF
-                    </button>
+                    <div className="bw-row">
+                      <button className="primary" onClick={() => action(id, "pdf")}>Read PDF</button>
+                      {l.allowDownload && <button disabled={busy} onClick={() => action(id, "pdf-download")}>Download PDF</button>}
+                    </div>
                   ) : resources.includes(l.kind) ? (
                     ["Video", "Diagram"].includes(l.kind) ? (
                       <a target="_blank" rel="noreferrer" href={l.answer}>
@@ -539,7 +546,7 @@ export function BoardLearning({
           <article>
             <iframe title="Study PDF" src={preview} width="100%" height="450" />
             <a target="_blank" rel="noreferrer" href={preview}>
-              Open / download
+              Open PDF in a new tab
             </a>
             <button onClick={() => setPreview("")}>Close</button>
           </article>

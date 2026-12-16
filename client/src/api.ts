@@ -1144,7 +1144,7 @@ export const api = {
   // Board Class 10 written-practice portals (separate from CBT APIs).
   boardLearning:(portal:string,admin=false,body?:unknown)=>request<any>(`/${portal}/${admin?'admin/':''}learning`,body?{method:'POST',body:JSON.stringify(body)}:{}),
   boardResource:(portal:string,id:string,kind:string)=>request<any>(`/${portal}/papers/${id}/resource/${kind}`),
-  boardNote:(portal:string,id:string)=>request<any>(`/${portal}/notes/${id}/file`),
+  boardNote:(portal:string,id:string,download=false)=>request<any>(`/${portal}/notes/${id}/file${download ? '?download=1' : ''}`),
   unpublishBoardResult:(portal:string,id:string)=>request<any>(`/${portal}/admin/submissions/${id}/unpublish`,{method:'POST'}),
   getBoardPublic: (portal = 'up-board-class-10') => request<any>(`/${portal}/public`),
   getBoardPapers: (portal = 'up-board-class-10', params?: { type?: string; subjectId?: string }) => request<any>(`/${portal}/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
@@ -1175,6 +1175,7 @@ export const api = {
   createBoardSubject: (portal: string, data: any) => request<any>(`/${portal}/admin/subjects`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardSubject: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/subjects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   getBoardAdminPapers: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/papers`),
+  getBoardStorageStatus: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/storage/status`),
   createBoardPaper: (portal: string, data: any) => request<any>(`/${portal}/admin/papers`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardPaper: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   duplicateBoardPaper: (portal: string, id: string, title?: string) => request<any>(`/${portal}/admin/papers/${id}/duplicate`, { method: 'POST', body: JSON.stringify({ title }) }),

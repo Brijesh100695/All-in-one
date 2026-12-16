@@ -265,6 +265,7 @@ export function registerLearning(
           title: true,
           description: true,
           medium: true,
+          allowDownload: true,
           chapter: true,
           subjectId: true,
         },
