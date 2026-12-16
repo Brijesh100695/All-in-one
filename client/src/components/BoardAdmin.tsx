@@ -32,7 +32,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { api } from "../api";
-import { UpBoardNotesManager } from "./UpBoardExtrasManager";
+import { BoardNotesManager } from "./BoardNotesManager";
 import { UpBoardPaperEditor } from "./UpBoardPaperEditor";
 import { BoardLearningAdmin } from "./BoardLearningAdmin";
 import { AdminForms } from "./BoardAdminForms";
@@ -440,11 +440,11 @@ function Workspace({
                   <AdminForms {...props} />
                 )}
                 {page === 3 && (
-                  <UpBoardNotesManager
+                  <BoardNotesManager
                     portal={portal}
                     subjects={data.subjects}
                     chapters={data.chapters}
-                    onBack={() => go(0)}
+                    onManageSubjects={() => go(2)}
                   />
                 )}
                 {[4, 6].includes(page) && <BoardLearningAdmin {...props} />}
