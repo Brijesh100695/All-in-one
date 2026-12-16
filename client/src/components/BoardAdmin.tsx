@@ -458,12 +458,15 @@ function Workspace({
                       bank={data.bank}
                       portal={portal}
                       subjects={data.subjects}
+                      chapters={data.chapters}
+                      academicSession={data.term?.session || ""}
                       papers={papers}
                       submissions={data.attempts
                         .filter((a: any) => a.submittedAt)
                         .map((a: any) => ({ ...a, paper: { id: a.paperId } }))}
                       onReload={load}
                       onOpenSubmission={open}
+                      onManageSubjects={() => go(2)}
                     />
                   </>
                 )}
