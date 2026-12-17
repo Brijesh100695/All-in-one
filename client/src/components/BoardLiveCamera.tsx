@@ -31,6 +31,7 @@ export function BoardLiveCamera({ portal, attemptId, enabled, onStatus }: { port
   const pollTimer = useRef<number | null>(null);
   const reconnectTimer = useRef<number | null>(null);
   const stopped = useRef(false);
+  const connecting = useRef(false);
   const [consentGiven, setConsentGiven] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [state, setState] = useState<CameraState>(enabled ? 'CONNECTING' : 'OFF');
@@ -50,7 +51,8 @@ export function BoardLiveCamera({ portal, attemptId, enabled, onStatus }: { port
   };
 
   const connect = async () => {
-    if (!enabled || !consentGiven || stopped.current) return;
+    if (!enabled || !consentGiven || stopped.current || connecting.current) return;
+    connecting.current = true;
     setCameraState('CONNECTING'); setMessage('Requesting camera permission…');
     try {
       const config = await api.getBoardCameraConfig(portal, attemptId);
@@ -78,7 +80,15 @@ export function BoardLiveCamera({ portal, attemptId, enabled, onStatus }: { port
         if (stopped.current || !sessionId.current) return;
         try {
           const current = await api.getBoardCameraSession(portal, attemptId, sessionId.current);
-          if (current.answer && connection.signalingState !== 'stable') { await connection.setRemoteDescription(rtcDescription('answer', current.answer)); }
+          if (current.answer && connection.signalingState !== 'stable') {
+            try { await connection.setRemoteDescription(rtcDescription('answer', current.answer)); }
+            catch (sdpError: any) {
+              setCameraState('DISCONNECTED'); setMessage(`Camera answer was invalid: ${sdpError?.message || 'SDP parse failed'}. Creating a fresh secure session…`);
+              await cleanup(); stopped.current = false;
+              reconnectTimer.current = window.setTimeout(() => { reconnectTimer.current = null; void connect(); }, 1000);
+              return;
+            }
+          }
           if (!stopped.current && current.status !== 'CLOSED') pollTimer.current = window.setTimeout(poll, 2000);
         } catch (error: any) {
           if (!stopped.current) {
@@ -94,7 +104,7 @@ export function BoardLiveCamera({ portal, attemptId, enabled, onStatus }: { port
       setCameraState('DISCONNECTED');
       const denied = error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError';
       setMessage(denied ? 'Camera permission was denied. You can continue the exam, but the administrator will see Camera OFF.' : (error.message || 'Camera could not be connected.'));
-    }
+    } finally { connecting.current = false; }
   };
 
   useEffect(() => {
@@ -130,6 +140,6 @@ export function BoardLiveCamera({ portal, attemptId, enabled, onStatus }: { port
       {state === 'ON' && <button type="button" onClick={fullscreen} className="absolute right-2 top-2 rounded bg-slate-900/70 p-1.5 text-white" title="Full screen preview"><Maximize2 size={15}/></button>}
     </div>
     <p className="mt-2 flex items-center gap-1 text-xs font-semibold text-emerald-900"><ShieldCheck size={14}/> Live monitoring only · no audio, recording, screenshots or storage</p>
-    </>}{message && <p className="mt-1 text-[11px] text-slate-600">{message}</p>}
+    </>}{state === 'DISCONNECTED' && <button type="button" onClick={() => { void cleanup().then(() => { stopped.current = false; void connect(); }); }} className="mt-2 w-full rounded border border-amber-300 bg-white px-2 py-1.5 text-xs font-bold text-amber-800">Reconnect camera</button>}{message && <p className="mt-1 text-[11px] text-slate-600">{message}</p>}
   </div>;
 }

@@ -29,6 +29,22 @@ export type BoardCameraSession = {
 
 const sessions = new Map<string, BoardCameraSession>();
 const SESSION_TTL_MS = Math.max(60_000, Number(process.env.BOARD_CAMERA_SESSION_TTL_MS || 15 * 60_000));
+const MAX_SDP_BYTES = Math.max(16_384, Number(process.env.BOARD_CAMERA_MAX_SDP_BYTES || 250_000));
+
+/**
+ * SDP is a line-oriented protocol. JSON preserves its bytes, but using trim()
+ * or slice() on it can delete the terminal line boundary or cut an ICE line.
+ * Normalize every accepted offer/answer to CRLF without changing its content.
+ */
+export function normalizeSdp(value: unknown, kind: 'offer' | 'answer') {
+  if (typeof value !== 'string') throw new Error(`A WebRTC ${kind} SDP string is required.`);
+  if (!value.length || Buffer.byteLength(value, 'utf8') > MAX_SDP_BYTES) throw new Error(`WebRTC ${kind} SDP is empty or exceeds the ${MAX_SDP_BYTES}-byte limit.`);
+  const unixLines = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = `${unixLines.endsWith('\n') ? unixLines : `${unixLines}\n`}`.replace(/\n/g, '\r\n');
+  const lines = normalized.split('\r\n').filter(Boolean);
+  if (lines[0] !== 'v=0' || !lines.some((line) => line.startsWith('o=')) || !lines.some((line) => line.startsWith('s=')) || !lines.some((line) => line.startsWith('t=')) || !lines.some((line) => line.startsWith('m=video'))) throw new Error(`WebRTC ${kind} SDP is malformed.`);
+  return normalized;
+}
 
 function cleanup() {
   const now = Date.now();

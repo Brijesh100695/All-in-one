@@ -8,7 +8,7 @@ import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../board-portal';
 import { MAX_FILE_BYTES, pdfType, requireStorageConfig, presignObject, inspectObject, uploadBuffer, downloadBuffer, storageKeyForUpload, storageKeyMatchesPrefix, storageStatus } from '../services/board-storage';
-import { cameraIceServers, closeCameraSession, createCameraSession, findCameraSession, listCameraSessions, setCameraAnswer, updateCameraStatus } from '../services/board-camera';
+import { cameraIceServers, closeCameraSession, createCameraSession, findCameraSession, listCameraSessions, normalizeSdp, setCameraAnswer, updateCameraStatus } from '../services/board-camera';
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
@@ -574,8 +574,8 @@ router.post('/attempts/:attemptId/camera/session', authenticate, async (req, res
   if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
   if (!attempt.paper.cameraMonitoringEnabled) return res.status(409).json({ error: 'Live camera monitoring is not enabled for this examination.' });
   if (attempt.submittedAt || new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The authorised examination session has ended.' });
-  const offer = typeof req.body?.offer === 'string' ? req.body.offer.trim().slice(0, 250000) : '';
-  if (!offer || !/^v=0\s/m.test(offer)) return res.status(400).json({ error: 'A valid WebRTC camera offer is required.' });
+  let offer: string;
+  try { offer = normalizeSdp(req.body?.offer, 'offer'); } catch (error: any) { return res.status(400).json({ error: error.message || 'A valid WebRTC camera offer is required.' }); }
   const deviceType = ['MOBILE', 'TABLET', 'DESKTOP'].includes(String(req.body?.deviceType || '').toUpperCase()) ? String(req.body.deviceType).toUpperCase() as 'MOBILE' | 'TABLET' | 'DESKTOP' : 'UNKNOWN';
   const session = createCameraSession({ board, paperId: attempt.paperId, attemptId: attempt.id, studentId: userId(req), offer, deviceType });
   res.status(201).json({ sessionId: session.id, status: session.status, iceServers: cameraIceServers(), expiresAt: new Date(new Date(session.lastSeenAt).getTime() + 15 * 60_000).toISOString() });
@@ -637,8 +637,8 @@ router.post('/admin/camera/sessions/:sessionId/answer', authenticate, requireRol
   if (!session || session.board !== board) return res.status(404).json({ error: 'Camera session has expired.' });
   const paper = await prisma.boardExamPaper.findFirst({ where: { id: session.paperId, board, cameraMonitoringEnabled: true } });
   if (!paper) return res.status(404).json({ error: 'Camera monitoring is not enabled for this examination.' });
-  const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim().slice(0, 250000) : '';
-  if (!answer || !/^v=0\s/m.test(answer)) return res.status(400).json({ error: 'A valid WebRTC camera answer is required.' });
+  let answer: string;
+  try { answer = normalizeSdp(req.body?.answer, 'answer'); } catch (error: any) { return res.status(400).json({ error: error.message || 'A valid WebRTC camera answer is required.' }); }
   const updated = setCameraAnswer(session.id, answer);
   res.json({ sessionId: session.id, status: updated?.status || 'ANSWERED' });
 });

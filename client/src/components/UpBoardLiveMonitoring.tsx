@@ -27,10 +27,11 @@ export function UpBoardLiveMonitoring({ paper, portal = 'up-board-class-10', onB
   const peers = useRef<Record<string, RTCPeerConnection>>({});
   const videos = useRef<Record<string, HTMLVideoElement | null>>({});
   const offers = useRef<Record<string, string>>({});
+  const failedOffers = useRef<Record<string, string>>({});
 
   const disconnectPeer = (sessionId: string) => { peers.current[sessionId]?.close(); delete peers.current[sessionId]; delete offers.current[sessionId]; if (videos.current[sessionId]) videos.current[sessionId]!.srcObject = null; };
   const connectStudent = async (student: StudentCamera, iceServers: any[]) => {
-    if (!student.cameraSessionId || !student.offer || peers.current[student.cameraSessionId] || offers.current[student.cameraSessionId] === student.offer) return;
+    if (!student.cameraSessionId || !student.offer || peers.current[student.cameraSessionId] || offers.current[student.cameraSessionId] === student.offer || failedOffers.current[student.cameraSessionId] === student.offer) return;
     const sessionId = student.cameraSessionId; offers.current[sessionId] = student.offer;
     try {
       const peer = new RTCPeerConnection({ iceServers: iceServers || [{ urls: 'stun:stun.l.google.com:19302' }] });
@@ -41,7 +42,8 @@ export function UpBoardLiveMonitoring({ paper, portal = 'up-board-class-10', onB
       const answer = await peer.createAnswer(); await peer.setLocalDescription(answer); await waitForIceGathering(peer);
       await api.answerBoardCameraSession(portal, sessionId, peer.localDescription?.sdp || answer.sdp || '');
     } catch (cause: any) {
-      disconnectPeer(sessionId); setConnectionOverrides((old) => ({ ...old, [sessionId]: 'FAILED' })); setError(cause.message || 'Unable to connect to a student camera.');
+      failedOffers.current[sessionId] = student.offer;
+      disconnectPeer(sessionId); setConnectionOverrides((old) => ({ ...old, [sessionId]: 'FAILED' })); setError(`Camera SDP could not be applied for ${student.studentName}. A fresh student signalling session is required: ${cause.message || 'Unable to connect to a student camera.'}`);
     }
   };
 
