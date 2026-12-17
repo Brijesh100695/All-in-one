@@ -55,6 +55,7 @@ const labels = [
   "Plans & Subscription",
   "Student Profile",
   "Help & Support",
+  "Daily Quiz",
 ];
 const hindi = [
   "डैशबोर्ड",
@@ -72,6 +73,7 @@ const hindi = [
   "योजनाएँ और सदस्यता",
   "छात्र प्रोफ़ाइल",
   "सहायता",
+  "दैनिक क्विज़",
 ];
 const routes = [
   "dashboard",
@@ -115,6 +117,10 @@ const groups = [
   "My Performance",
   "Account & Support",
 ];
+// Daily Quiz is intentionally in Learning Space even though its route was
+// added after the original sidebar. Keeping explicit IDs prevents a label
+// array from silently dropping a real, published feature from navigation.
+const navigationGroups = [[0, 1, 2, 3, 15], [4, 5, 6, 7, 8], [9, 10, 11], [12, 13, 14]];
 const bounds = [0, 4, 9, 12, 15];
 const date = (d: string) =>
   new Date(d).toLocaleString("en-IN", {
@@ -196,6 +202,7 @@ export function BoardWorkspace(props: Props) {
     return () => window.removeEventListener("hashchange", change);
   }, []);
   const board = portal.startsWith("cbse") ? "CBSE" : "UP Board";
+  const dashboard = data?.settings?.dashboard || {};
   const allSubjects: any[] = data?.subjects || [];
   const scheduled = papers.filter((p) => p.scheduledStartAt);
   const upcoming = scheduled.filter((p) =>
@@ -410,6 +417,17 @@ export function BoardWorkspace(props: Props) {
   useEffect(() => {
     if (data) reload();
   }, [data]);
+  useEffect(() => {
+    // Lightweight refresh keeps externally published board content current
+    // without making browser storage authoritative or reloading the page.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void props.refresh();
+        void reload();
+      }
+    }, 45_000);
+    return () => window.clearInterval(timer);
+  }, [portal]);
   const stats = learningStats(
     selected.length
       ? {
@@ -491,21 +509,18 @@ export function BoardWorkspace(props: Props) {
                 <ChevronDown size={14} />
               </button>
               {!closed.includes(i) &&
-                names.map((name, j) => {
+                navigationGroups[i].map((j) => {
                   if(!available(j))return null;const Icon = icons[j];
                   return (
-                    j >= bounds[i] &&
-                    j < bounds[i + 1] && (
-                      <button
-                        key={j}
-                        aria-current={page === j ? "page" : undefined}
-                        onClick={() => go(j)}
-                      >
-                        <Icon size={18} />
-                        {name}
-                        {j === 4 && live && <b>LIVE</b>}
-                      </button>
-                    )
+                    <button
+                      key={j}
+                      aria-current={page === j ? "page" : undefined}
+                      onClick={() => go(j)}
+                    >
+                      <Icon size={18} />
+                      {names[j]}
+                      {j === 4 && live && <b>LIVE</b>}
+                    </button>
                   );
                 })}
             </section>
@@ -558,12 +573,10 @@ export function BoardWorkspace(props: Props) {
                   <small>
                     {board} · Class 10 · {session}
                   </small>
-                  <h1>
-                    {language === "hi" ? "स्वागत है" : "Welcome back"},{" "}
-                    {user.name}
-                  </h1>
+                  <h1>{dashboard.welcomeTitle || (language === "hi" ? "स्वागत है" : "Welcome back")}, {user.name}</h1>
                   {learning?.planRequired && <small className="block">Open Plans &amp; Subscription to unlock study materials and exams.</small>}
                   {data.settings?.welcome&&<small className="block">{data.settings.welcome}</small>}
+                  {dashboard.banner && <small className="block">{dashboard.banner}</small>}
                   {term?.examAt && Date.parse(term.examAt) > now && (
                     <small>
                       {Math.ceil((Date.parse(term.examAt) - now) / 86400000)}{" "}
@@ -601,7 +614,7 @@ export function BoardWorkspace(props: Props) {
                 </div>
                 <h2>Quick Access</h2>
                 <div className="quick">
-                  {[2, 5, 6, 7, 15, 9].filter(available).map((i) => {
+                  {(Array.isArray(dashboard.quickAccess) && dashboard.quickAccess.length ? dashboard.quickAccess.map((route: string) => routes.indexOf(route)).filter((i: number) => i >= 0) : [2, 5, 6, 7, 15, 9]).filter(available).map((i) => {
                     const Icon = icons[i];
                     return (
                       <button key={i} onClick={() => go(i)}>

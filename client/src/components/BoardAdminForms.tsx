@@ -28,12 +28,17 @@ export function AdminForms({ data, page, portal, save, run }: ConsoleProps) {
     ...current,
     session: current.session || term?.session || "",
     examAt: ist(current.examAt || term?.examAt),
+    sessionStartAt: ist(current.sessionStartAt),
+    sessionEndAt: ist(current.sessionEndAt),
+    registrationOpenAt: ist(current.registrationOpenAt),
+    registrationCloseAt: ist(current.registrationCloseAt),
+    dashboard: current.dashboard || {},
   });
   const [item, set] = useState<any>({}),
     [mode, choose] = useState("subject"),
     [preview, show] = useState(false),
     [filter, select] = useState("");
-  const settings = page === 1 || page === 19;
+  const settings = page === 1;
   const form = settings ? config : item;
   const field = (name: string, value: any) =>
     settings
@@ -92,12 +97,52 @@ export function AdminForms({ data, page, portal, save, run }: ConsoleProps) {
   };
   const subject = (id: string) =>
     data.subjects.find((s: any) => s.id === id)?.name;
+  if (page === 19) {
+    const dashboard = config.dashboard || {};
+    const setDashboard = (name: string, value: any) =>
+      configure({ ...config, dashboard: { ...dashboard, [name]: value } });
+    const store = (action: string) =>
+      save({
+        ...config,
+        action,
+        examAt: config.examAt ? config.examAt + ":00+05:30" : null,
+        sessionStartAt: config.sessionStartAt ? config.sessionStartAt + ":00+05:30" : null,
+        sessionEndAt: config.sessionEndAt ? config.sessionEndAt + ":00+05:30" : null,
+        registrationOpenAt: config.registrationOpenAt ? config.registrationOpenAt + ":00+05:30" : null,
+        registrationCloseAt: config.registrationCloseAt ? config.registrationCloseAt + ":00+05:30" : null,
+        dashboard: {
+          ...dashboard,
+          quickAccess: typeof dashboard.quickAccess === "string" ? dashboard.quickAccess.split(",").map((v: string) => v.trim()).filter(Boolean) : dashboard.quickAccess,
+          sectionOrder: typeof dashboard.sectionOrder === "string" ? dashboard.sectionOrder.split(",").map((v: string) => v.trim()).filter(Boolean) : dashboard.sectionOrder,
+        },
+      });
+    return (
+      <article className="ba-card ba-form">
+        <h2>Student dashboard settings</h2>
+        <p>Changes are scoped to this board and academic session. Hidden features are also denied by the student API.</p>
+        <div className="ba-fields">
+          <label>Welcome title<input value={dashboard.welcomeTitle || ""} onChange={(e) => setDashboard("welcomeTitle", e.target.value)} /></label>
+          <label>Dashboard banner<input value={dashboard.banner || ""} onChange={(e) => setDashboard("banner", e.target.value)} /></label>
+          <label>Quick Access routes<input value={Array.isArray(dashboard.quickAccess) ? dashboard.quickAccess.join(", ") : dashboard.quickAccess || "notes, mock, written, papers, quiz, results"} onChange={(e) => setDashboard("quickAccess", e.target.value)} /></label>
+          <label>Section order<input value={Array.isArray(dashboard.sectionOrder) ? dashboard.sectionOrder.join(", ") : dashboard.sectionOrder || "subjects, notes, exams, results, notices"} onChange={(e) => setDashboard("sectionOrder", e.target.value)} /></label>
+        </div>
+        <h3>Enabled student features</h3>
+        <div className="ba-row">{["notes", "practice", "quiz", "live", "mock", "written", "papers"].map((key) => <label key={key} className="ba-check"><input type="checkbox" checked={!config.hidden.includes(key)} onChange={() => configure({ ...config, hidden: config.hidden.includes(key) ? config.hidden.filter((value: string) => value !== key) : [...config.hidden, key] })}/>{key}</label>)}</div>
+        {preview && <div className="ba-preview"><small>{config.session || "Unpublished session"}</small><h2>{dashboard.welcomeTitle || config.welcome || "Welcome"}</h2><p>{dashboard.banner || "No banner configured."}</p></div>}
+        <div className="ba-actions"><button onClick={() => configure({ ...config, dashboard: {} })}>Reset to default</button><button onClick={() => show(!preview)}>Preview</button><button onClick={() => store("settings")}>Save draft</button><button className="ba-btn" onClick={() => store("publish")}>Publish dashboard</button></div>
+      </article>
+    );
+  }
   if (settings) {
     const store = (action: string) =>
       save({
         ...config,
         action,
         examAt: config.examAt ? config.examAt + ":00+05:30" : null,
+        sessionStartAt: config.sessionStartAt ? config.sessionStartAt + ":00+05:30" : null,
+        sessionEndAt: config.sessionEndAt ? config.sessionEndAt + ":00+05:30" : null,
+        registrationOpenAt: config.registrationOpenAt ? config.registrationOpenAt + ":00+05:30" : null,
+        registrationCloseAt: config.registrationCloseAt ? config.registrationCloseAt + ":00+05:30" : null,
       });
     return (
       <article className="ba-card ba-form">
@@ -105,9 +150,13 @@ export function AdminForms({ data, page, portal, save, run }: ConsoleProps) {
         <div className="ba-fields">
           {input("title", "Portal name")}
           {input("session", "Academic session")}
-          {options("status", "Status", ["ACTIVE", "DRAFT"])}
+          {options("status", "Status", ["ACTIVE", "DRAFT", "COMING_SOON", "ARCHIVED"])}
           {options("accessMode", "Portal access", ["FREE", "PREMIUM"])}
           {input("examAt", "Board exam start (IST)", "datetime-local")}
+          {input("sessionStartAt", "Session start (IST)", "datetime-local")}
+          {input("sessionEndAt", "Session end (IST)", "datetime-local")}
+          {input("registrationOpenAt", "Registration opens (IST)", "datetime-local")}
+          {input("registrationCloseAt", "Registration closes (IST)", "datetime-local")}
           {options("language", "Default language", ["en", "hi"])}
           {input("duration", "Default exam duration (minutes)", "number")}
           {input(

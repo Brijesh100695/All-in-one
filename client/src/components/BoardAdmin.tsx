@@ -32,7 +32,7 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { api } from "../api";
-import { UpBoardNotesManager } from "./UpBoardExtrasManager";
+import { BoardNotesManager } from "./BoardNotesManager";
 import { UpBoardPaperEditor } from "./UpBoardPaperEditor";
 import { BoardLearningAdmin } from "./BoardLearningAdmin";
 import { AdminForms } from "./BoardAdminForms";
@@ -41,7 +41,7 @@ import "./board-admin.css";
 
 const labels = [
   "Admin Dashboard",
-  "Portal Management",
+  "Board & Academic Session",
   "Subjects & Chapters",
   "Study Notes",
   "Question Bank",
@@ -50,16 +50,16 @@ const labels = [
   "Mock Tests",
   "Live Examinations",
   "Written Examinations",
-  "Exam Schedules",
-  "Answer Sheet Evaluation",
+  "Exam Calendar",
+  "Manual Evaluation",
   "Results Management",
   "Performance Analytics",
   "Student Management",
   "Plans & Subscriptions",
-  "Payment History",
+  "Answer Sheet Management",
   "Notices & Notifications",
   "Support Requests",
-  "Board Settings",
+  "Student Dashboard Settings",
   "Activity Logs",
 ];
 const icons = [
@@ -440,11 +440,11 @@ function Workspace({
                   <AdminForms {...props} />
                 )}
                 {page === 3 && (
-                  <UpBoardNotesManager
+                  <BoardNotesManager
                     portal={portal}
                     subjects={data.subjects}
                     chapters={data.chapters}
-                    onBack={() => go(0)}
+                    onManageSubjects={() => go(2)}
                   />
                 )}
                 {[4, 6].includes(page) && <BoardLearningAdmin {...props} />}
@@ -458,12 +458,15 @@ function Workspace({
                       bank={data.bank}
                       portal={portal}
                       subjects={data.subjects}
+                      chapters={data.chapters}
+                      academicSession={data.term?.session || ""}
                       papers={papers}
                       submissions={data.attempts
                         .filter((a: any) => a.submittedAt)
                         .map((a: any) => ({ ...a, paper: { id: a.paperId } }))}
                       onReload={load}
                       onOpenSubmission={open}
+                      onManageSubjects={() => go(2)}
                     />
                   </>
                 )}

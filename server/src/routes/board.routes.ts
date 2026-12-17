@@ -8,7 +8,7 @@ import { prisma } from '../prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { BOARD_PORTALS, ensureBoardPortalRegistry, isBoardPortalLive } from '../board-portal';
 import { MAX_FILE_BYTES, pdfType, requireStorageConfig, presignObject, inspectObject, uploadBuffer, downloadBuffer, storageKeyForUpload, storageKeyMatchesPrefix, storageStatus } from '../services/board-storage';
-import { cameraIceServers, closeCameraSession, createCameraSession, findCameraSession, listCameraSessions, setCameraAnswer, updateCameraStatus } from '../services/board-camera';
+import { cameraIceServers, closeCameraSession, createCameraSession, findCameraSession, listCameraSessions, normalizeSdp, setCameraAnswer, updateCameraStatus } from '../services/board-camera';
 
 /** Shared written-paper router. Every authenticated request is scoped by its mounted board route. */
 const router = Router();
@@ -62,9 +62,28 @@ async function canAccessPaper(req: Request, paper: { id: string; accessType: str
   });
 }
 
+async function extractPdfText(buffer: Buffer) {
+  let pageNumber = 0;
+  const parsed = await pdfParse(buffer, {
+    version: 'v2.0.550',
+    pagerender: async (page: any) => {
+      pageNumber += 1;
+      const content = await page.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false });
+      const lines = new Map<number, any[]>();
+      for (const item of content.items || []) {
+        const y = Math.round(Number(item.transform?.[5] || 0));
+        const row = lines.get(y) || []; row.push(item); lines.set(y, row);
+      }
+      const text = [...lines.entries()].sort(([a], [b]) => b - a).map(([, row]) => row.sort((a, b) => Number(a.transform?.[4] || 0) - Number(b.transform?.[4] || 0)).map((item) => String(item.str || '')).join('')).join('\n');
+      return `\n[[PAGE:${pageNumber}]]\n${text}`;
+    },
+  });
+  const text = String(parsed.text || '').normalize('NFC');
+  return { text, pages: Number(parsed.numpages || pageNumber || 0), corruptGlyphs: (text.match(/\uFFFD|[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length };
+}
 async function extractMcqQuestions(buffer: Buffer) {
-  const parsed = await pdfParse(buffer);
-  return parseMcqQuestionsText(String(parsed.text || ''));
+  const extracted = await extractPdfText(buffer);
+  return { ...parseMcqQuestionsText(extracted.text), pages: extracted.pages, corruptGlyphs: extracted.corruptGlyphs };
 }
 export function parseMcqQuestionsText(rawText: string) {
   const sourceText = String(rawText || '').normalize('NFC');
@@ -73,10 +92,11 @@ export function parseMcqQuestionsText(rawText: string) {
   let current: any = null;
   let answerKeySection = false;
   const embeddedAnswers = new Map<string, string>();
+  let sourcePage: number | null = null;
   const questionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:]\s*|\s+)(.*)$/u;
   const standaloneQuestionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*$/u;
   const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:]|(?:^|\s)(?:Option\s*)?([ABCD])\s*\))\s*/giu;
-  const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCD]\b/gi;
+  const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCDकखगघ]\b/giu;
   const answerOption = (value: string) => ({ A: 'A', B: 'B', C: 'C', D: 'D', क: 'A', ख: 'B', ग: 'C', घ: 'D' } as Record<string, string | undefined>)[value.toUpperCase()] || null;
   const extractMarks = (value: string) => {
     // Marks may appear before inline options, at the end of a line, or in
@@ -89,6 +109,7 @@ export function parseMcqQuestionsText(rawText: string) {
     return { text: value.replace(match[0], '').trim(), marks };
   };
   for (const line of lines) {
+    const page = /^\[\[PAGE:(\d+)\]\]$/.exec(line); if (page) { sourcePage = Number(page[1]); continue; }
     if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } }
     if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) {
       for (const match of line.matchAll(/(?:^|[\s,;|])(?:Q(?:uestion)?\.?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:–—]|(?=\s))\s*[\(\[]?([ABCDकखगघ])\)?\]?/giu)) {
@@ -101,7 +122,7 @@ export function parseMcqQuestionsText(rawText: string) {
     const question = standaloneQuestion || line.match(questionPattern);
     const rawContent = standaloneQuestion ? '' : question ? question[2] : line;
     const { text: content, marks } = extractMarks(rawContent);
-    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: marks || 1, correctOption: '', markingGuidance: '' }; }
+    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: marks || 1, correctOption: '', markingGuidance: '', sourcePage }; }
     if (!current) continue;
     if (marks && current.title) current.maximumMarks = marks;
     const markers = [...content.matchAll(optionPattern)];
@@ -126,18 +147,23 @@ export function parseMcqQuestionsText(rawText: string) {
     }
   }
   if (current) rows.push(current);
-  const questions = rows.filter((row) => row.title).slice(0, 200).map((row) => ({ ...row, correctOption: embeddedAnswers.get(String(row.questionNumber)) || row.correctOption || '' }));
+  const questions = rows.filter((row) => row.title).slice(0, 200).map((row) => {
+    const options = ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length;
+    const confidence = Math.max(0, Math.min(100, (row.title ? 35 : 0) + options * 15 + (row.sourcePage ? 5 : 0)));
+    return { ...row, correctOption: embeddedAnswers.get(String(row.questionNumber)) || row.correctOption || '', extractionConfidence: confidence, reviewStatus: confidence === 100 ? 'REVIEW_REQUIRED' : 'REVIEW_REQUIRED' };
+  });
   const optionCount = questions.reduce((sum, row) => sum + ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length, 0);
   const incomplete = questions.filter((row) => ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !row[key])).map((row) => row.questionNumber);
   const numbers = questions.map((row) => Number(row.questionNumber));
   const duplicates = numbers.filter((number, index) => numbers.indexOf(number) !== index);
   const warnings = [...new Set([...incomplete.map((number) => `Question ${number} is missing one or more options.`), ...duplicates.map((number) => `Question ${number} is duplicated.`)])];
-  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: questions.filter((row) => row.correctOption).length, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
+  if (/\uFFFD|[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sourceText)) warnings.unshift('The PDF text contains unmapped glyphs. Do not publish until the affected Hindi text is corrected or OCR is run.');
+  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: questions.filter((row) => row.correctOption).length, requiresReview: questions.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned or use an unsupported legacy font; run OCR in the configured worker or enter questions manually.' };
 }
 function appendQuestionText(question: any, value: string) { question.title = `${question.title || ''} ${value}`.normalize('NFC').replace(/\s+/g, ' ').trim(); }
 async function extractAnswerKey(buffer: Buffer) {
-  const parsed = await pdfParse(buffer);
-  return parseAnswerKeyText(String(parsed.text || ''));
+  const extracted = await extractPdfText(buffer);
+  return { ...parseAnswerKeyText(extracted.text), pages: extracted.pages, corruptGlyphs: extracted.corruptGlyphs };
 }
 export function parseAnswerKeyText(rawText: string) {
   const text = String(rawText || '').normalize('NFC');
@@ -184,13 +210,6 @@ function studentPaperStatus(paper: any, attempt: any, now: Date) {
   if (+now < Math.min(+paper.scheduledStartAt+paper.durationMinutes*60000,paper.submissionDeadlineAt?+paper.submissionDeadlineAt:Infinity)||attempt&&+now<+attempt.uploadDeadlineAt) return 'LIVE';
   return 'COMPLETED';
 }
-async function ensureUpBoardScience() {
-  return prisma.boardSubject.upsert({
-    where: { board_code: { board: 'UP_BOARD_CLASS_10', code: '931' } },
-    create: { board: 'UP_BOARD_CLASS_10', code: '931', name: 'Science', nameHindi: 'विज्ञान', displayOrder: 931 },
-    update: {},
-  });
-}
 function assetField(kind: string) {
   const value = cleanText(kind, 40).toUpperCase();
   if (value === 'QUESTION_PAPER') return 'questionPaperKey' as const;
@@ -216,7 +235,6 @@ async function livePortalOrNull(req: Request) {
 router.get('/public', async (req, res) => {
   const term=await prisma.boardTerm.findUnique({where:{board:boardFor(req)}})
   res.locals.session=term?.session||'';res.locals.settings=settingsOf(term)
-  if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience();
   const portal = await livePortalOrNull(req);
   if (!portal) return void res.status(404).json({ error: 'This board written-practice portal is not currently published.' });
   const [subjects, papers] = await Promise.all([
@@ -539,34 +557,35 @@ router.get('/attempts/:attemptId/result', authenticate, async (req, res) => {
   res.json({ attempt: safeAttempt, result: attempt.result, evaluation: safeEvaluation, checkedCopyUrl: attempt.evaluation.checkedCopyKey ? presignObject('GET', attempt.evaluation.checkedCopyKey, undefined, 300) : null });
 });
 
-// --------------------- UP BOARD LIVE CAMERA (EPHEMERAL) --------------------
-// Only the UP Board mount exposes these endpoints.  SDP is short-lived
+// ----------------------- BOARD LIVE CAMERA (EPHEMERAL) ----------------------
+// Both Class 10 Board mounts expose these endpoints. SDP is short-lived
 // signalling metadata; camera media flows directly between browsers and is
 // never recorded, uploaded, or written to PostgreSQL.
 router.get('/attempts/:attemptId/camera/config', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10' } }, include: { paper: { select: { cameraMonitoringEnabled: true } } } });
+  const board = boardFor(req);
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board } }, include: { paper: { select: { cameraMonitoringEnabled: true } } } });
   if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
   res.json({ enabled: attempt.paper.cameraMonitoringEnabled, iceServers: cameraIceServers(), serverNow: new Date().toISOString() });
 });
 
 router.post('/attempts/:attemptId/camera/session', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10' } }, include: { paper: true } });
+  const board = boardFor(req);
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board } }, include: { paper: true } });
   if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
   if (!attempt.paper.cameraMonitoringEnabled) return res.status(409).json({ error: 'Live camera monitoring is not enabled for this examination.' });
   if (attempt.submittedAt || new Date() > attempt.uploadDeadlineAt) return res.status(409).json({ error: 'The authorised examination session has ended.' });
-  const offer = typeof req.body?.offer === 'string' ? req.body.offer.trim().slice(0, 250000) : '';
-  if (!offer || !/^v=0\s/m.test(offer)) return res.status(400).json({ error: 'A valid WebRTC camera offer is required.' });
-  const session = createCameraSession({ paperId: attempt.paperId, attemptId: attempt.id, studentId: userId(req), offer });
+  let offer: string;
+  try { offer = normalizeSdp(req.body?.offer, 'offer'); } catch (error: any) { return res.status(400).json({ error: error.message || 'A valid WebRTC camera offer is required.' }); }
+  const deviceType = ['MOBILE', 'TABLET', 'DESKTOP'].includes(String(req.body?.deviceType || '').toUpperCase()) ? String(req.body.deviceType).toUpperCase() as 'MOBILE' | 'TABLET' | 'DESKTOP' : 'UNKNOWN';
+  const session = createCameraSession({ board, paperId: attempt.paperId, attemptId: attempt.id, studentId: userId(req), offer, deviceType });
   res.status(201).json({ sessionId: session.id, status: session.status, iceServers: cameraIceServers(), expiresAt: new Date(new Date(session.lastSeenAt).getTime() + 15 * 60_000).toISOString() });
 });
 
 router.get('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const board = boardFor(req);
   const session = findCameraSession(String(req.params.sessionId));
-  if (!session || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
-  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board: 'UP_BOARD_CLASS_10', cameraMonitoringEnabled: true } }, select: { submittedAt: true, uploadDeadlineAt: true } });
+  if (!session || session.board !== board || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  const attempt = await prisma.boardExamAttempt.findFirst({ where: { id: String(req.params.attemptId), userId: userId(req), paper: { board, cameraMonitoringEnabled: true } }, select: { submittedAt: true, uploadDeadlineAt: true } });
   if (!attempt) return res.status(404).json({ error: 'Examination attempt not found.' });
   if (attempt.submittedAt || new Date() > attempt.uploadDeadlineAt) { closeCameraSession(session.id); return res.status(409).json({ error: 'The authorised examination session has ended.' }); }
   updateCameraStatus(session.id, session.status === 'ANSWERED' || session.status === 'CONNECTED' ? session.status : 'WAITING_FOR_ADMIN');
@@ -574,9 +593,9 @@ router.get('/attempts/:attemptId/camera/session/:sessionId', authenticate, async
 });
 
 router.patch('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const board = boardFor(req);
   const session = findCameraSession(String(req.params.sessionId));
-  if (!session || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  if (!session || session.board !== board || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
   const requested = String(req.body?.status || '').toUpperCase();
   const status = ['CONNECTED', 'DISCONNECTED', 'CLOSED'].includes(requested) ? requested as any : 'CONNECTED';
   const updated = status === 'CLOSED' ? closeCameraSession(session.id) : updateCameraStatus(session.id, status);
@@ -584,17 +603,17 @@ router.patch('/attempts/:attemptId/camera/session/:sessionId', authenticate, asy
 });
 
 router.delete('/attempts/:attemptId/camera/session/:sessionId', authenticate, async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const board = boardFor(req);
   const session = findCameraSession(String(req.params.sessionId));
-  if (!session || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
+  if (!session || session.board !== board || session.attemptId !== String(req.params.attemptId) || session.studentId !== userId(req)) return res.status(404).json({ error: 'Camera session not found.' });
   closeCameraSession(session.id);
   res.json({ closed: true });
 });
 
 router.get('/admin/papers/:paperId/camera/sessions', authenticate, requireRole(staffRoles), async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
-  const paper = await prisma.boardExamPaper.findFirst({ where: { id: String(req.params.paperId), board: 'UP_BOARD_CLASS_10' }, include: { attempts: { include: { user: { select: { id: true, name: true, email: true, studentId: true } } }, orderBy: { startedAt: 'asc' } }, _count: { select: { registrations: { where: { status: 'CONFIRMED' } }, questions: true } } } });
-  if (!paper) return res.status(404).json({ error: 'UP Board examination not found.' });
+  const board = boardFor(req);
+  const paper = await prisma.boardExamPaper.findFirst({ where: { id: String(req.params.paperId), board }, include: { attempts: { include: { user: { select: { id: true, name: true, email: true, studentId: true } } }, orderBy: { startedAt: 'asc' } }, _count: { select: { registrations: { where: { status: 'CONFIRMED' } }, questions: true } } } });
+  if (!paper) return res.status(404).json({ error: 'Board examination not found.' });
   const now = new Date();
   const sessions = listCameraSessions(paper.id);
   const byAttempt = new Map(sessions.map((session) => [session.attemptId, session]));
@@ -606,20 +625,20 @@ router.get('/admin/papers/:paperId/camera/sessions', authenticate, requireRole(s
     let connectionStatus = submitted || expired ? 'ENDED' : camera?.status || 'DISCONNECTED';
     let answered = 0;
     if (attempt.answersJson) { try { answered = Object.keys(JSON.parse(attempt.answersJson) || {}).length; } catch { answered = 0; } }
-    return { attemptId: attempt.id, studentId: attempt.user.studentId || attempt.user.email, studentName: attempt.user.name, email: attempt.user.email, cameraSessionId: camera?.id || null, offer: camera?.offer || null, cameraStatus, connectionStatus, startedAt: attempt.startedAt, submittedAt: attempt.submittedAt, examinationStatus: submitted ? 'SUBMITTED' : expired ? 'EXPIRED' : 'IN_PROGRESS', answeredQuestions: answered, totalQuestions: paper.examinationMode === 'ONLINE_MCQ' ? paper._count.questions : null, lastSeenAt: camera?.lastSeenAt || null };
+    return { attemptId: attempt.id, studentId: attempt.user.studentId || attempt.user.email, studentName: attempt.user.name, email: attempt.user.email, cameraSessionId: camera?.id || null, offer: camera?.offer || null, cameraStatus, connectionStatus, deviceType: camera?.deviceType || 'UNKNOWN', startedAt: attempt.startedAt, submittedAt: attempt.submittedAt, examinationStatus: submitted ? 'SUBMITTED' : expired ? 'EXPIRED' : 'IN_PROGRESS', answeredQuestions: answered, totalQuestions: paper.examinationMode === 'ONLINE_MCQ' ? paper._count.questions : null, lastSeenAt: camera?.lastSeenAt || null };
   });
   const active = students.filter((student) => student.examinationStatus === 'IN_PROGRESS');
   res.json({ paperId: paper.id, title: paper.title, examinationMode: paper.examinationMode, cameraMonitoringEnabled: paper.cameraMonitoringEnabled, scheduledStartAt: paper.scheduledStartAt, submissionDeadlineAt: paper.submissionDeadlineAt, serverNow: now.toISOString(), stats: { registered: paper._count.registrations, takingExam: active.length, cameraOn: active.filter((student) => student.cameraStatus === 'ON').length, cameraOff: active.filter((student) => student.cameraStatus !== 'ON').length, submitted: students.filter((student) => student.examinationStatus === 'SUBMITTED').length }, students, iceServers: cameraIceServers() });
 });
 
 router.post('/admin/camera/sessions/:sessionId/answer', authenticate, requireRole(staffRoles), async (req, res) => {
-  if (boardFor(req) !== 'UP_BOARD_CLASS_10') return void res.status(404).json({ error: 'Live camera monitoring is available only for UP Board Class 10.' });
+  const board = boardFor(req);
   const session = findCameraSession(String(req.params.sessionId));
-  if (!session) return res.status(404).json({ error: 'Camera session has expired.' });
-  const paper = await prisma.boardExamPaper.findFirst({ where: { id: session.paperId, board: 'UP_BOARD_CLASS_10', cameraMonitoringEnabled: true } });
+  if (!session || session.board !== board) return res.status(404).json({ error: 'Camera session has expired.' });
+  const paper = await prisma.boardExamPaper.findFirst({ where: { id: session.paperId, board, cameraMonitoringEnabled: true } });
   if (!paper) return res.status(404).json({ error: 'Camera monitoring is not enabled for this examination.' });
-  const answer = typeof req.body?.answer === 'string' ? req.body.answer.trim().slice(0, 250000) : '';
-  if (!answer || !/^v=0\s/m.test(answer)) return res.status(400).json({ error: 'A valid WebRTC camera answer is required.' });
+  let answer: string;
+  try { answer = normalizeSdp(req.body?.answer, 'answer'); } catch (error: any) { return res.status(400).json({ error: error.message || 'A valid WebRTC camera answer is required.' }); }
   const updated = setCameraAnswer(session.id, answer);
   res.json({ sessionId: session.id, status: updated?.status || 'ANSWERED' });
 });
@@ -635,17 +654,38 @@ router.get('/admin/overview', authenticate, requireRole(staffRoles), async (_req
   res.json({ stats: { registeredStudents, totalExaminations, totalSubmissions, pendingEvaluation, evaluatedCopies, publishedResults }, subjectPerformance: bySubject.map((subject) => { const results = subject.papers.flatMap((paper) => paper.attempts.map((a) => a.result).filter(Boolean) as any[]); return { subject: subject.name, submissions: subject.papers.flatMap((p) => p.attempts).length, averagePercentage: results.length ? Number((results.reduce((sum, r) => sum + r.percentage, 0) / results.length).toFixed(2)) : null }; }) });
 });
 
-router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (req, res) => { if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience(); res.json({ subjects: await prisma.boardSubject.findMany({ where: { board: boardFor(req) }, orderBy: { displayOrder: 'asc' } }) }); });
+router.get('/admin/subjects', authenticate, requireRole(staffRoles), async (req, res) => { res.json({ subjects: await prisma.boardSubject.findMany({ where: { board: boardFor(req) }, orderBy: { displayOrder: 'asc' } }) }); });
 router.post('/admin/subjects', authenticate, requireRole(['ADMIN']), async (req, res) => {
-  const code = cleanText(req.body.code, 32).toUpperCase(); const name = cleanText(req.body.name, 100); if (!code || !name) return res.status(400).json({ error: 'Subject code and name are required.' });
-  const subject = await prisma.boardSubject.create({ data: { board: boardFor(req), code, name, icon:cleanText(req.body.icon,32)||'BookOpen',isEnabled:req.body.isEnabled!==false, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject });
+  const board = boardFor(req); const code = cleanText(req.body.code, 32).toUpperCase(); const name = cleanText(req.body.name, 100); if (!code || !name) return res.status(400).json({ error: 'Subject code and name are required.' });
+  // The database's board+code unique key is the final guard.  This check also
+  // prevents accidental duplicate cards with different codes (for example two
+  // differently-cased Science records) without ever mutating data on reads.
+  const duplicate = await prisma.boardSubject.findFirst({ where: { board, OR: [{ code }, { name: { equals: name, mode: 'insensitive' } }] } });
+  if (duplicate) return res.status(409).json({ error: duplicate.code === code ? 'A subject with this code already exists for this board.' : 'A subject with this name already exists for this board.' });
+  try { const subject = await prisma.boardSubject.create({ data: { board, code, name, icon:cleanText(req.body.icon,32)||'BookOpen',isEnabled:req.body.isEnabled!==false, nameHindi: cleanText(req.body.nameHindi, 100) || null, isOptional: Boolean(req.body.isOptional), combinationGroup: cleanText(req.body.combinationGroup, 100) || null, displayOrder: Number(req.body.displayOrder || 0) } }); res.status(201).json({ subject }); } catch (error: any) { return res.status(error?.code === 'P2002' ? 409 : 400).json({ error: error?.code === 'P2002' ? 'A subject with this code already exists for this board.' : 'Unable to create subject.' }); }
 });
-router.patch('/admin/subjects/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { const existing = await prisma.boardSubject.findFirst({ where: { id: String(req.params.id), board: boardFor(req) } }); if (!existing) return res.status(404).json({ error: 'Board subject not found.' }); const subject = await prisma.boardSubject.update({ where: { id: existing.id }, data: { ...(req.body.icon?{icon:cleanText(req.body.icon,32)}:{}), ...(req.body.name !== undefined ? { name: cleanText(req.body.name, 100) } : {}), ...(req.body.nameHindi !== undefined ? { nameHindi: cleanText(req.body.nameHindi, 100) || null } : {}), ...(req.body.isEnabled !== undefined ? { isEnabled: Boolean(req.body.isEnabled) } : {}), ...(req.body.isOptional !== undefined ? { isOptional: Boolean(req.body.isOptional) } : {}), ...(req.body.combinationGroup !== undefined ? { combinationGroup: cleanText(req.body.combinationGroup, 100) || null } : {}), ...(req.body.displayOrder !== undefined ? { displayOrder: Number(req.body.displayOrder) } : {}) } }); res.json({ subject }); });
+router.patch('/admin/subjects/:id', authenticate, requireRole(['ADMIN']), async (req, res) => {
+  const board = boardFor(req);
+  const existing = await prisma.boardSubject.findFirst({ where: { id: String(req.params.id), board } });
+  if (!existing) return res.status(404).json({ error: 'Board subject not found.' });
+  const name = req.body.name === undefined ? existing.name : cleanText(req.body.name, 100);
+  if (!name) return res.status(400).json({ error: 'Subject name is required.' });
+  const duplicate = await prisma.boardSubject.findFirst({ where: { board, id: { not: existing.id }, name: { equals: name, mode: 'insensitive' } } });
+  if (duplicate) return res.status(409).json({ error: 'A subject with this name already exists for this board. Merge duplicate Science records before renaming.' });
+  try {
+    const subject = await prisma.boardSubject.update({ where: { id: existing.id }, data: {
+      ...(req.body.icon ? { icon: cleanText(req.body.icon, 32) } : {}), ...(req.body.name !== undefined ? { name } : {}),
+      ...(req.body.nameHindi !== undefined ? { nameHindi: cleanText(req.body.nameHindi, 100) || null } : {}), ...(req.body.isEnabled !== undefined ? { isEnabled: Boolean(req.body.isEnabled) } : {}),
+      ...(req.body.isOptional !== undefined ? { isOptional: Boolean(req.body.isOptional) } : {}), ...(req.body.combinationGroup !== undefined ? { combinationGroup: cleanText(req.body.combinationGroup, 100) || null } : {}), ...(req.body.displayOrder !== undefined ? { displayOrder: Number(req.body.displayOrder) } : {}),
+    } });
+    res.json({ subject });
+  } catch (error: any) { res.status(error?.code === 'P2002' ? 409 : 400).json({ error: error?.code === 'P2002' ? 'A subject with this code already exists for this board.' : 'Unable to update subject.' }); }
+});
 
-router.get('/admin/papers', authenticate, requireRole(staffRoles), async (req, res) => { if (boardFor(req) === 'UP_BOARD_CLASS_10') await ensureUpBoardScience(); res.json({ papers: (await prisma.boardExamPaper.findMany({ where: { board: boardFor(req) }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, attempts: { select: { status: true, submittedAt: true } }, _count: { select: { attempts: true, registrations: { where: { status: 'CONFIRMED' } } } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }); });
+router.get('/admin/papers', authenticate, requireRole(staffRoles), async (req, res) => { res.json({ papers: (await prisma.boardExamPaper.findMany({ where: { board: boardFor(req) }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, attempts: { select: { status: true, submittedAt: true } }, _count: { select: { attempts: true, registrations: { where: { status: 'CONFIRMED' } } } } }, orderBy: { updatedAt: 'desc' } })).map(serializePaper) }); });
 function validatePaper(payload: any, board?: string) {
   const maximumMarks = Number(payload.maximumMarks); const durationMinutes = Number(payload.durationMinutes); const accessType = cleanText(payload.accessType).toLowerCase(); const status = cleanText(payload.status).toUpperCase();
-  if (!payload.subjectId || !cleanText(payload.title, 180) || !cleanText(payload.paperCode, 64) || !Number.isFinite(maximumMarks) || maximumMarks <= 0 || !Number.isInteger(durationMinutes) || durationMinutes <= 0) throw new Error('Subject, title, paper code, maximum marks and duration are required.');
+  if (!payload.subjectId || !cleanText(payload.title, 180) || !Number.isFinite(maximumMarks) || maximumMarks <= 0 || !Number.isInteger(durationMinutes) || durationMinutes <= 0) throw new Error('Subject, title, maximum marks and duration are required.');
   if (!['free', 'premium'].includes(accessType)) throw new Error('Access type must be free or premium.'); if (!['DRAFT', 'PUBLISHED', 'ARCHIVED'].includes(status)) throw new Error('Invalid paper status.');
   const scheduledStartAt = payload.scheduledStartAt ? new Date(payload.scheduledStartAt) : null; const submissionDeadlineAt = payload.submissionDeadlineAt ? new Date(payload.submissionDeadlineAt) : null; const registrationOpenAt = payload.registrationOpenAt ? new Date(payload.registrationOpenAt) : null; const registrationCloseAt = payload.registrationCloseAt ? new Date(payload.registrationCloseAt) : null;
   if ([scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt].some((value) => value && Number.isNaN(value.getTime()))) throw new Error('Invalid examination schedule.');
@@ -662,12 +702,22 @@ function validatePaper(payload: any, board?: string) {
   if (registrationOpenAt && registrationCloseAt && registrationCloseAt <= registrationOpenAt) throw new Error('Registration close time must be after the opening time.');
   if (registrationOpenAt && scheduledStartAt && registrationOpenAt >= scheduledStartAt) throw new Error('Registration must open before the examination starts.');
   if (registrationCloseAt && scheduledStartAt && registrationCloseAt > scheduledStartAt) throw new Error('Registration must close by the examination start time.');
-  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled MCQ examination.');
+  if (scheduledStartAt && status !== 'ARCHIVED' && scheduledStartAt <= new Date()) throw new Error('Choose a future IST start time for a new or updated scheduled examination. Archive historical papers instead.');
+  if (scheduledStartAt && !submissionDeadlineAt) throw new Error('Submission deadline is required for a scheduled examination.');
   if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && submissionDeadlineAt && !scheduledStartAt) throw new Error('Examination start time is required when an MCQ deadline is set.');
-  if (['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode) && scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('For live MCQ papers, submission deadline must equal start time plus the configured duration.');
+  if (scheduledStartAt && submissionDeadlineAt && Math.abs(submissionDeadlineAt.getTime() - (scheduledStartAt.getTime() + durationMinutes * 60_000)) > 1_000) throw new Error('Submission deadline must equal the scheduled start time plus the configured duration.');
   const directEntryDefault = ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(examinationMode);
   const registrationRequired = payload.registrationRequired === undefined ? !directEntryDefault : Boolean(payload.registrationRequired);
-  return { shuffle:payload.shuffle===true,subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, cameraMonitoringEnabled: board === 'UP_BOARD_CLASS_10' && Boolean(payload.cameraMonitoringEnabled), uploadGraceMinutes: Math.min(60,Math.max(0, Math.floor(Number(payload.uploadGraceMinutes ?? 0)))), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
+  return { shuffle:payload.shuffle===true,subjectId: payload.subjectId, title: cleanText(payload.title, 180), paperCode: cleanText(payload.paperCode, 64).toUpperCase(), maximumMarks, durationMinutes, readingTimeMinutes, examinationYear: Number(payload.examinationYear || 2027), paperType: cleanText(payload.paperType, 40).toUpperCase() || 'MODEL_PAPER', examinationMode, chapter: cleanText(payload.chapter, 180) || null, medium: cleanText(payload.medium, 20).toUpperCase() || 'HINDI', instructions: JSON.stringify(Array.isArray(payload.instructions) ? payload.instructions.map((x: unknown) => cleanText(x, 500)).filter(Boolean) : []), allowPaperDownload: Boolean(payload.allowPaperDownload), scheduledStartAt, submissionDeadlineAt, registrationOpenAt, registrationCloseAt, registrationRequired, cameraMonitoringEnabled: Boolean(payload.cameraMonitoringEnabled), uploadGraceMinutes: Math.min(60,Math.max(0, Math.floor(Number(payload.uploadGraceMinutes ?? 0)))), finalUploadWindowSeconds, negativeMarkingEnabled, negativeMarks, accessType, status, sourceType: cleanText(payload.sourceType, 40).toUpperCase() || 'INDEPENDENT_PRACTICE', sourceUrl: cleanText(payload.sourceUrl, 500) || null, answerKeyReleaseAt: payload.answerKeyReleaseAt ? new Date(payload.answerKeyReleaseAt) : null, allowFractionalMarks: payload.allowFractionalMarks !== false, passPercentage: Math.max(0, Math.min(100, Number(payload.passPercentage ?? 33))) };
+}
+async function generatedPaperCode(board: BoardAssignment, subjectCode: string) {
+  const prefix = board === 'UP_BOARD_CLASS_10' ? 'UP10' : 'CBSE10';
+  const subject = cleanText(subjectCode, 16).toUpperCase().replace(/[^A-Z0-9]/g, '') || 'PAPER';
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = `${prefix}-${subject}-${new Date().getUTCFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    if (!(await prisma.boardExamPaper.findFirst({ where: { board, paperCode: candidate }, select: { id: true } }))) return candidate;
+  }
+  throw new Error('Unable to reserve a unique paper code. Please retry.');
 }
 function assertPublishable(data: any, board: BoardAssignment, questionPaperKey?: string | null, answerKeyKey?: string | null, questions: any[] = []) {
   if (data.status !== 'PUBLISHED') return;
@@ -686,8 +736,8 @@ function assertPublishable(data: any, board: BoardAssignment, questionPaperKey?:
     requireStorageConfig();
   }
 }
-router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); if (data.status !== 'DRAFT') throw new Error('Create papers as drafts, then upload and publish them.'); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); const questions = Array.isArray(req.body.questions) ? req.body.questions : []; const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); const paper = await prisma.$transaction(async (tx) => { const created = await tx.boardExamPaper.create({ data: { ...data, board, session:res.locals.session||null,createdBy: userId(req) } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: created.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); return tx.boardExamPaper.findUniqueOrThrow({ where: { id: created.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create paper.' }); } });
-router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data: any = validatePaper(req.body, board); const existing = await prisma.boardExamPaper.findFirst({ where: { id: String(req.params.id), board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); const actualSubject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !actualSubject) return res.status(404).json({ error: 'Board paper or subject not found.' }); if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationOpenAt')) data.registrationOpenAt = existing.registrationOpenAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationCloseAt')) data.registrationCloseAt = existing.registrationCloseAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationRequired')) data.registrationRequired = existing.registrationRequired; if (existing._count.attempts && JSON.stringify(data) !== JSON.stringify({ ...existing, instructions: existing.instructions })) throw new Error('An examination with attempts cannot be silently edited. Archive it and create a replacement paper.'); const questions = Array.isArray(req.body.questions) ? req.body.questions : existing.questions; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } assertPublishable(data, board, existing.questionPaperKey, existing.answerKeyKey, questions); const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (Array.isArray(req.body.questions)) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); } return tx.boardExamPaper.findUniqueOrThrow({ where: { id: updated.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
+router.post('/admin/papers', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data = validatePaper(req.body, board); if (data.status !== 'DRAFT') throw new Error('Create papers as drafts, then upload and publish them.'); const subject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!subject) return res.status(403).json({ error: 'The subject does not belong to this board.' }); data.paperCode = data.paperCode || await generatedPaperCode(board, subject.code); const questions = Array.isArray(req.body.questions) ? req.body.questions : []; const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); const paper = await prisma.$transaction(async (tx) => { const created = await tx.boardExamPaper.create({ data: { ...data, board, session:res.locals.session||null,createdBy: userId(req) } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: created.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); return tx.boardExamPaper.findUniqueOrThrow({ where: { id: created.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.status(201).json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(error?.code === 'P2002' ? 409 : 400).json({ error: error?.code === 'P2002' ? 'A generated paper code conflicted. Retry to generate a new code.' : error.message || 'Unable to create paper.' }); } });
+router.patch('/admin/papers/:id', authenticate, requireRole(['ADMIN']), async (req, res) => { try { const board = boardFor(req); const data: any = validatePaper(req.body, board); const existing = await prisma.boardExamPaper.findFirst({ where: { id: String(req.params.id), board }, include: { questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); const actualSubject = await prisma.boardSubject.findFirst({ where: { id: data.subjectId, board } }); if (!existing || !actualSubject) return res.status(404).json({ error: 'Board paper or subject not found.' }); data.paperCode = data.paperCode || existing.paperCode; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationOpenAt')) data.registrationOpenAt = existing.registrationOpenAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationCloseAt')) data.registrationCloseAt = existing.registrationCloseAt; if (!Object.prototype.hasOwnProperty.call(req.body, 'registrationRequired')) data.registrationRequired = existing.registrationRequired; if (existing._count.attempts && JSON.stringify(data) !== JSON.stringify({ ...existing, instructions: existing.instructions })) throw new Error('An examination with attempts cannot be silently edited. Archive it and create a replacement paper.'); const questions = Array.isArray(req.body.questions) ? req.body.questions : existing.questions; if (questions) { const total = questions.filter((q: any) => !q.isOptional && !q.choiceGroup).reduce((sum: number, q: any) => sum + Number(q.maximumMarks || 0), 0); if (total > data.maximumMarks + 0.001) throw new Error('Required question marks cannot exceed paper maximum marks.'); } assertPublishable(data, board, existing.questionPaperKey, existing.answerKeyKey, questions); const paper = await prisma.$transaction(async (tx) => { const updated = await tx.boardExamPaper.update({ where: { id: existing.id }, data }); if (Array.isArray(req.body.questions)) { await tx.boardExamQuestion.deleteMany({ where: { paperId: updated.id } }); if (questions.length) await tx.boardExamQuestion.createMany({ data: questions.map((q: any, index: number) => ({ paperId: updated.id, questionNumber: cleanText(q.questionNumber, 30), title: cleanText(q.title, 500) || null, optionA: cleanText(q.optionA, 1000) || null, optionB: cleanText(q.optionB, 1000) || null, optionC: cleanText(q.optionC, 1000) || null, optionD: cleanText(q.optionD, 1000) || null, questionImageUrl: cleanText(q.questionImageUrl, 1000) || null, maximumMarks: Number(q.maximumMarks), isOptional: Boolean(q.isOptional), choiceGroup: cleanText(q.choiceGroup, 40) || null, displayOrder: index + 1, markingGuidance: cleanText(q.markingGuidance, 4000) || null, correctOption: ['A', 'B', 'C', 'D'].includes(cleanText(q.correctOption, 1).toUpperCase()) ? cleanText(q.correctOption, 1).toUpperCase() : null })) }); } return tx.boardExamPaper.findUniqueOrThrow({ where: { id: updated.id }, include: { subject: true, questions: { orderBy: { displayOrder: 'asc' } }, _count: { select: { attempts: true } } } }); }); res.json({ paper: serializePaper(paper) }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to save paper.' }); } });
 
 // A duplicate is always a private draft. This is safer than modifying a paper
 // which has attempts and lets an administrator reuse a reviewed paper without
@@ -902,12 +952,12 @@ router.get('/notes', authenticate, async (req, res) => {
 
   const subjectId = cleanText(req.query.subjectId, 100); const chapter = cleanText(req.query.chapter, 180); const search = cleanText(req.query.search, 120);
   const notes = await prisma.boardStudyNote.findMany({ where: { board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true, ...(subjectId ? { subjectId } : {}), ...(chapter ? { chapter } : {}), ...(search ? { OR: [{ title: { contains: search, mode: 'insensitive' } }, { chapter: { contains: search, mode: 'insensitive' } }, { description: { contains: search, mode: 'insensitive' } }] } : {}) }, include: { subject: true }, orderBy: [{ subject: { displayOrder: 'asc' } }, { chapter: 'asc' }, { title: 'asc' }] });
-  res.json({ notes: notes.map((note) => ({ ...note, pdfAvailable: Boolean(note.pdfKey), pdfKey: undefined })) });
+  res.json({ notes: notes.map((note) => ({ ...note, pdfAvailable: Boolean(note.pdfKey), canDownload: note.allowDownload, pdfKey: undefined })) });
 });
 
 router.get('/notes/:id/file', authenticate, async (req, res) => {
 
-  try { const note = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true } }); if (!note?.pdfKey) return res.status(404).json({ error: 'Published note PDF not found.' }); res.json({ url: presignObject('GET', note.pdfKey, undefined, 300), private: true }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private note storage is unavailable.' }); }
+  try { const note = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req), ...res.locals.notesWhere, subject:{isEnabled:true,board:boardFor(req)}, isPublished: true } }); if (!note?.pdfKey) return res.status(404).json({ error: 'Published note PDF not found.' }); if (String(req.query.download || '') === '1' && !note.allowDownload) return res.status(403).json({ error: 'Downloads are disabled for this note.' }); res.json({ url: presignObject('GET', note.pdfKey, undefined, 300), private: true }); } catch (error: any) { res.status(503).json({ error: error.message || 'Private note storage is unavailable.' }); }
 });
 
 router.get('/admin/notes', authenticate, requireRole(staffRoles), async (req, res) => {
@@ -918,12 +968,12 @@ router.get('/admin/notes', authenticate, requireRole(staffRoles), async (req, re
 router.post('/admin/notes', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {  const subjectId = cleanText(req.body.subjectId, 100); const subject = await prisma.boardSubject.findFirst({ where: { id: subjectId, board: boardFor(req) } }); if (!subject) return res.status(403).json({ error: 'Select a subject on this board.' }); const chapter = cleanText(req.body.chapter, 180); const title = cleanText(req.body.title, 180); if (!chapter || !title) throw new Error('Chapter and note title are required.'); const mapped=await prisma.boardChapter.findFirst({where:{subjectId,session:res.locals.session,title:chapter}})
  if(req.body.chapterId&&mapped?.id!==req.body.chapterId)throw new Error('Invalid chapter.')
- const note = await prisma.boardStudyNote.create({ data: { board: boardFor(req),session:res.locals.session||null,chapterId:mapped?.id,premium:req.body.premium===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI'].includes(req.body.medium)?req.body.medium:'BILINGUAL', description: cleanText(req.body.description, 4000) || null, isPublished: false, createdBy: userId(req) }, include: { subject: true } }); res.status(201).json({ note: { ...note, pdfAvailable: false } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create study note.' }); }
+ const note = await prisma.boardStudyNote.create({ data: { board: boardFor(req),session:res.locals.session||null,chapterId:mapped?.id,premium:req.body.premium===true,allowDownload:req.body.allowDownload!==false, subjectId, chapter, title, medium: ['ENGLISH','HINDI'].includes(req.body.medium)?req.body.medium:'BILINGUAL', description: cleanText(req.body.description, 4000) || null, isPublished: false, createdBy: userId(req) }, include: { subject: true } }); res.status(201).json({ note: { ...note, pdfAvailable: false } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to create study note.' }); }
 });
 router.patch('/admin/notes/:id', authenticate, requireRole(['ADMIN']), async (req, res) => {
   try {  const existing = await prisma.boardStudyNote.findFirst({ where: { id: String(req.params.id), board: boardFor(req) } }); if (!existing) return res.status(404).json({ error: 'Study note not found.' }); let subjectId = existing.subjectId; if (req.body.subjectId !== undefined) { const subject = await prisma.boardSubject.findFirst({ where: { id: cleanText(req.body.subjectId, 100), board: boardFor(req) } }); if (!subject) return res.status(403).json({ error: 'Select a subject on this board.' }); subjectId = subject.id; } const chapter = req.body.chapter === undefined ? existing.chapter : cleanText(req.body.chapter, 180); const title = req.body.title === undefined ? existing.title : cleanText(req.body.title, 180); if (!chapter || !title) throw new Error('Chapter and note title are required.'); const wantsPublish = req.body.isPublished === undefined ? existing.isPublished : Boolean(req.body.isPublished); if (wantsPublish && !existing.pdfKey) throw new Error('Upload and validate a PDF before publishing notes.'); const mapped=await prisma.boardChapter.findFirst({where:{subjectId,session:res.locals.session,title:chapter}})
  if(req.body.chapterId&&mapped?.id!==req.body.chapterId)throw new Error('Invalid chapter.')
- const note = await prisma.boardStudyNote.update({ where: { id: existing.id }, data: {chapterId:mapped?.id||null,premium:req.body.premium===undefined?existing.premium:req.body.premium===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI','BILINGUAL'].includes(req.body.medium)?req.body.medium:existing.medium, ...(req.body.description !== undefined ? { description: cleanText(req.body.description, 4000) || null } : {}), isPublished: wantsPublish }, include: { subject: true } }); res.json({ note: { ...note, pdfAvailable: Boolean(note.pdfKey) } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to update study note.' }); }
+ const note = await prisma.boardStudyNote.update({ where: { id: existing.id }, data: {chapterId:mapped?.id||null,premium:req.body.premium===undefined?existing.premium:req.body.premium===true,allowDownload:req.body.allowDownload===undefined?existing.allowDownload:req.body.allowDownload===true, subjectId, chapter, title, medium: ['ENGLISH','HINDI','BILINGUAL'].includes(req.body.medium)?req.body.medium:existing.medium, ...(req.body.description !== undefined ? { description: cleanText(req.body.description, 4000) || null } : {}), isPublished: wantsPublish }, include: { subject: true } }); res.json({ note: { ...note, pdfAvailable: Boolean(note.pdfKey) } }); } catch (error: any) { res.status(400).json({ error: error.message || 'Unable to update study note.' }); }
 });
 router.delete('/admin/notes/:id', authenticate, requireRole(['ADMIN']), async (req, res) => {
 

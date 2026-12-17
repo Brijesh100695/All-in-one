@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { UpBoardLiveMonitoring } from './UpBoardLiveMonitoring';
 import { UpBoardWeeklyManager } from './UpBoardExtrasManager';
@@ -23,46 +23,52 @@ const toIstInput = (value?: string | Date | null) => {
 const fromIstInput = (value: string) => value ? new Date(`${value}:00+05:30`).toISOString() : null;
 
 const blank = (subjectId = '', registrationRequired = true) => ({
-  subjectId, subjectName: '', title: '', paperCode: '', examinationYear: 2026, paperType: 'MODEL_PAPER', examinationMode: 'WRITTEN', chapter: '', medium: 'HINDI',
+  subjectId, title: '', paperCode: '', examinationYear: new Date().getFullYear(), paperType: 'MODEL_PAPER', examinationMode: 'WRITTEN', chapter: '', medium: 'HINDI',
   maximumMarks: 70, readingTimeMinutes: 15, durationMinutes: 195, uploadGraceMinutes:0, finalUploadWindowSeconds: 120,
   scheduledStartAt: '', submissionDeadlineAt: '', registrationOpenAt: '', registrationCloseAt: '', registrationRequired, cameraMonitoringEnabled: false, instructions: '', accessType: 'free',
   allowPaperDownload: false, allowFractionalMarks: false, passPercentage: 33, negativeMarkingEnabled: false, negativeMarks: 0, questions: [] as any[],
 });
 
-export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-board-class-10', subjects, papers, submissions, onReload, onOpenSubmission, loadError = '', loadErrors, isLoading, onRetry }: {
+export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-board-class-10', subjects, chapters = [], academicSession = '', papers, submissions, onReload, onOpenSubmission, onManageSubjects, loadError = '', loadErrors, isLoading, onRetry }: {
   section?:number;bank?:any[];duration?:number;
   portal?: 'up-board-class-10' | 'cbse-class-10';
   subjects: any[];
+  chapters?: any[];
+  academicSession?: string;
   papers: any[];
   submissions: any[];
   onReload: () => Promise<void>;
   onOpenSubmission: (id: string) => void;
+  onManageSubjects?: () => void;
   loadError?: string;
   loadErrors?: Record<string, string>;
   isLoading?: boolean;
   onRetry?: () => Promise<void>;
 }) {
-  const science = portal === 'up-board-class-10' ? subjects.find((subject) => subject.code === '931') : undefined;
+  const science = portal === 'up-board-class-10' ? subjects.find((subject) => subject.code === '931' || String(subject.name).toLowerCase() === 'science') : undefined;
   const isBoardEditor = true;
   const boardLabel = portal === 'up-board-class-10' ? 'UP Board Class 10' : 'CBSE Board Class 10';
   const [paper, setPaper] = useState<any>(null);
   const [monitoringPaper, setMonitoringPaper] = useState<any>(null);
-  const initial=()=>({...blank(science?.id||subjects[0]?.id,section===8),durationMinutes:duration,examinationMode:section===7?'ONLINE_MCQ':'WRITTEN',paperType:section===8?'SCHEDULED':section===7?'FULL_SYLLABUS':'MODEL_PAPER'})
+  const initial=()=>({...blank(science?.id||subjects[0]?.id,section===8 || section===9),durationMinutes:duration,examinationMode:section===7?'ONLINE_MCQ':'WRITTEN',paperType:section===8?'SCHEDULED':section===7?'FULL_SYLLABUS':'MODEL_PAPER'})
   const [form,setForm]=useState<any>(initial);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, number>>({});
+  const [uploadState, setUploadState] = useState<Partial<Record<AssetKind, string>>>({});
   const [retryFiles, setRetryFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [queuedFiles, setQueuedFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [uploadErrors, setUploadErrors] = useState<Partial<Record<AssetKind, string>>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [step, setStep] = useState(1);
   const [managementSection, setManagementSection] = useState<'papers' | 'weekly' | 'notes'>('papers');
   const previousPortal = useRef(portal);
   const formRef = useRef(form);
   const paperRef = useRef<any>(paper);
   const draftPromise = useRef<Promise<any> | null>(null);
   const uploadPromises = useRef<Partial<Record<AssetKind, Promise<any>>>>({});
+  const saveInFlight = useRef(false);
   const extracting = useRef(new Set<string>());
 
   useEffect(() => { formRef.current = form; }, [form]);
@@ -88,7 +94,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
   // The displayed values are IST local wall-clock values. Keep a live MCQ deadline
   // deterministic whenever an administrator selects a start time and duration.
   useEffect(() => {
-    if (!['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) || !form.scheduledStartAt) return;
+    if (!form.scheduledStartAt) return;
     const duration = Number(form.durationMinutes);
     if (!Number.isFinite(duration) || duration <= 0) return;
     const deadline = toIstInput(new Date(new Date(`${form.scheduledStartAt}:00+05:30`).getTime() + duration * 60_000));
@@ -109,11 +115,16 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     setFieldErrors((old) => { const { [key]: _ignored, ...rest } = old; return rest; });
     updateForm((old) => ({ ...old, [key]: value }));
   };
+  const setSubject = (subjectId: string) => updateForm((old) => ({ ...old, subjectId, chapter: '' }));
   const available = (kind: AssetKind) => kind === 'QUESTION_PAPER'
     ? paper?.questionPaperAvailable
     : kind === 'ANSWER_KEY' ? paper?.answerKeyAvailable : paper?.markingSchemeAvailable;
   const mcqMode = ['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode);
   const mcqQuestions = Array.isArray(form.questions) ? form.questions : [];
+  const selectedChapters = useMemo(() => chapters.filter((chapter: any) => chapter.subjectId === form.subjectId
+    && (!academicSession || chapter.session === academicSession) && chapter.status === 'PUBLISHED'), [chapters, form.subjectId, academicSession]);
+  const eligibleBankQuestions = useMemo(() => bank.filter((question: any) => question.subjectId === form.subjectId
+    && question.kind === 'MCQ' && !question.archived).slice(0, 100), [bank, form.subjectId]);
   const mcqNumbersValid = mcqQuestions.length > 0
     && new Set(mcqQuestions.map((question: any) => String(question.questionNumber))).size === mcqQuestions.length
     && mcqQuestions.every((question: any, index: number) => Number(question.questionNumber) === index + 1);
@@ -230,26 +241,13 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     const task = (async () => {
       let values = formRef.current;
       const missing: Record<string, string> = {};
-      if (!values.subjectId && !String(values.subjectName || '').trim()) missing.subjectId = 'Select or enter a subject.';
+      if (!values.subjectId) missing.subjectId = 'Select a board subject.';
       if (!String(values.title || '').trim()) missing.title = 'Enter an examination title.';
-      if (!String(values.paperCode || '').trim()) missing.paperCode = 'Enter a unique paper code.';
       if (!Number.isFinite(Number(values.maximumMarks)) || Number(values.maximumMarks) <= 0) missing.maximumMarks = 'Enter maximum marks.';
       if (!Number.isInteger(Number(values.durationMinutes)) || Number(values.durationMinutes) <= 0) missing.durationMinutes = 'Enter duration in minutes.';
       if (Object.keys(missing).length) {
         setFieldErrors(missing);
         throw new Error('Complete the highlighted examination details. Your selected PDF is retained and will upload automatically after correction.');
-      }
-      if (!values.subjectId) {
-        const name = String(values.subjectName).trim();
-        const existing = subjects.find((subject: any) => String(subject.name || '').trim().toLowerCase() === name.toLowerCase());
-        const subject = existing || (await api.createBoardSubject(portal, {
-          name,
-          nameHindi: name.toLowerCase() === 'science' ? 'विज्ञान' : '',
-          code: name.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 32) || 'SUBJECT',
-        })).subject;
-        values = { ...values, subjectId: subject.id, subjectName: subject.name };
-        formRef.current = values;
-        setForm(values);
       }
       const created = await api.createBoardPaper(portal, payload('DRAFT', values));
       if (!created?.paper?.id) throw new Error('The server did not confirm the draft. The PDF remains selected; retry safely.');
@@ -263,23 +261,14 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
   };
 
   const save = async (status = 'DRAFT') => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
     setBusy(true);
     setError('');
     try {
       let values = form;
-      if (!values.subjectId) {
-        const subjectName = String(values.subjectName || '').trim();
-        if (!subjectName) throw new Error('Select a subject or type a subject name in the fallback field.');
-        const existingSubject = subjects.find((subject: any) => String(subject.name || '').trim().toLowerCase() === subjectName.toLowerCase());
-        const subject = existingSubject || (await api.createBoardSubject(portal, {
-          name: subjectName,
-          nameHindi: subjectName.toLowerCase() === 'science' ? 'विज्ञान' : '',
-          code: subjectName.toLowerCase() === 'science' ? '931' : subjectName.toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 32) || 'SUBJECT',
-        })).subject;
-        values = { ...values, subjectId: subject.id, subjectName: subject.name };
-        setForm(values);
-      }
-      if (!String(values.title || '').trim() || !String(values.paperCode || '').trim()) throw new Error('Enter the paper title and paper code.');
+      if (!values.subjectId) throw new Error('Select an enabled subject before saving.');
+      if (!String(values.title || '').trim()) throw new Error('Enter the paper title before saving.');
       if (status === 'PUBLISHED' && !['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && !paper?.questionPaperAvailable) throw new Error('Upload the verified Question Paper PDF before publishing.');
       if (status === 'PUBLISHED' && mcqMode && !mcqContentReady) throw new Error(`Complete the MCQ questions, four options, reviewed A–D answers and question marks before publication.${manualAnswerKeyAllowed ? ' The private Answer Key PDF is optional for this UP Board paper.' : ' Upload and verify the private Answer Key PDF for this board.'}`);
       if (status === 'PUBLISHED' && mcqMode && ((section===8 && !mcqScheduleConfigured) || !mcqScheduleValid)) throw new Error('Publish & Schedule requires a valid IST start time and an automatic deadline equal to the configured duration. Save a draft and use Launch Now to start immediately without a future schedule.');
@@ -323,6 +312,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
       setError(cause.message || 'Unable to save the paper.');
     } finally {
       setBusy(false);
+      saveInFlight.current = false;
     }
   };
 
@@ -342,20 +332,23 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     const task = (async () => {
       try {
         setRetryFiles((old) => ({ ...old, [kind]: file }));
+        setUploadState((old) => ({ ...old, [kind]: 'Validating PDF signature…' }));
         setUploadErrors((old) => { const { [kind]: _previous, ...rest } = old; return rest; });
         await validatePdf(file);
-        setProgress((old) => ({ ...old, [kind]: 0 }));
+        setProgress((old) => { const { [kind]: _failed, ...rest } = old; return rest; });
         setError('');
         // Parse the administrator's local file before contacting private
         // storage. A slow/misconfigured Cloudinary service must not prevent the
         // number-wise MCQ editor from being populated immediately.
-        if (kind === 'QUESTION_PAPER') { extractionCompleted = await importQuestionsFromPdf(file, targetPaper); extractionFailed = !extractionCompleted; }
+        if (kind === 'QUESTION_PAPER') { setUploadState((old) => ({ ...old, [kind]: 'Extracting text for review…' })); extractionCompleted = await importQuestionsFromPdf(file, targetPaper); extractionFailed = !extractionCompleted; }
+        setUploadState((old) => ({ ...old, [kind]: 'Uploading private PDF…' }));
         const complete = await api.uploadBoardPaperAsset(portal, targetPaper.id, kind, file, (percent) => setProgress((old) => ({ ...old, [kind]: percent })));
         const savedPaper = applyPersistedPaper({ ...targetPaper, ...complete.paper });
         setQueuedFiles((old) => { const { [kind]: _uploaded, ...rest } = old; return rest; });
-        setProgress((old) => ({ ...old, [kind]: 80 }));
-        if (kind === 'ANSWER_KEY') { extractionCompleted = await importAnswersFromPdf(file, savedPaper); extractionFailed = !extractionCompleted; }
+        setUploadState((old) => ({ ...old, [kind]: 'Storage verified' }));
+        if (kind === 'ANSWER_KEY') { setUploadState((old) => ({ ...old, [kind]: 'Mapping answers by question number…' })); extractionCompleted = await importAnswersFromPdf(file, savedPaper); extractionFailed = !extractionCompleted; }
         setProgress((old) => ({ ...old, [kind]: 100 }));
+        setUploadState((old) => ({ ...old, [kind]: extractionFailed ? 'Review required' : 'Ready' }));
         setUploadErrors((old) => { const { [kind]: _completed, ...rest } = old; return rest; });
         setNotice(extractionFailed
           ? `${assetLabels[kind]} uploaded and verified, but text extraction needs manual review. The PDF remains available and the editable fields were preserved.`
@@ -365,6 +358,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
       } catch (cause: any) {
         setProgress((old) => ({ ...old, [kind]: 0 }));
         const message = cause.message || 'Upload failed. Retry the selected file.';
+        setUploadState((old) => ({ ...old, [kind]: `Failed: ${message}` }));
         setUploadErrors((old) => ({ ...old, [kind]: message }));
         // Online MCQ exams can run from the structured questions alone. If
         // extraction succeeded but optional private storage is unavailable,
@@ -372,7 +366,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
         if (extractionCompleted && kind === 'QUESTION_PAPER' && formRef.current.examinationMode === 'ONLINE_MCQ') {
           setRetryFiles((old) => { const { [kind]: _retry, ...rest } = old; return rest; });
           setQueuedFiles((old) => { const { [kind]: _queued, ...rest } = old; return rest; });
-          setProgress((old) => ({ ...old, [kind]: 100 }));
+          setProgress((old) => { const { [kind]: _failed, ...rest } = old; return rest; });
           setError('');
           setNotice(`Questions extracted successfully. Optional private PDF storage is unavailable: ${message} You can continue configuring this online MCQ exam.`);
         } else setError(message);
@@ -387,6 +381,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     if (!file) return;
     try { await validatePdf(file); } catch (cause: any) { setError(cause.message); return; }
     setQueuedFiles((old) => ({ ...old, [kind]: file }));
+    setUploadState((old) => ({ ...old, [kind]: 'File selected' }));
     setError('');
     try {
       // Answers are mapped only after a question-paper workflow has settled.
@@ -404,9 +399,8 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
   // soon as the administrator corrects the highlighted fields, finish the
   // same draft/upload flow automatically without another Save Draft click.
   const queuedDetailsReady = Boolean(
-    (formRef.current.subjectId || String(formRef.current.subjectName || '').trim())
+    formRef.current.subjectId
       && String(formRef.current.title || '').trim()
-      && String(formRef.current.paperCode || '').trim()
       && Number(formRef.current.maximumMarks) > 0
       && Number(formRef.current.durationMinutes) > 0,
   );
@@ -525,11 +519,17 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
         : await api.extractBoardAnswerKey(portal, targetPaper.id);
       const byNumber = new Map((result.answers || []).map((answer: any) => [String(answer.questionNumber), answer.correctOption]));
       const currentQuestions = formRef.current.questions || [];
-      updateForm((old: any) => ({ ...old, questions: old.questions.map((question: any) => byNumber.has(String(question.questionNumber)) ? { ...question, correctOption: byNumber.get(String(question.questionNumber)) } : question) }));
+      const conflicts = currentQuestions.filter((question: any) => question.correctOption && byNumber.has(String(question.questionNumber)) && question.correctOption !== byNumber.get(String(question.questionNumber))).map((question: any) => question.questionNumber);
+      updateForm((old: any) => ({ ...old, questions: old.questions.map((question: any) => {
+        const extracted = byNumber.get(String(question.questionNumber));
+        // A reviewer-selected answer is authoritative. Never silently replace
+        // it with an OCR/PDF guess; surface the conflict for explicit review.
+        return extracted && !question.correctOption ? { ...question, correctOption: extracted } : question;
+      }) }));
       const questionNumbers = new Set(currentQuestions.map((question: any) => String(question.questionNumber)));
-      const mapped = (result.answers || []).filter((answer: any) => questionNumbers.has(String(answer.questionNumber))).length;
+      const mapped = (result.answers || []).filter((answer: any) => questionNumbers.has(String(answer.questionNumber)) && !currentQuestions.find((question: any) => String(question.questionNumber) === String(answer.questionNumber))?.correctOption).length;
       const missing = currentQuestions.filter((question: any) => !byNumber.has(String(question.questionNumber))).map((question: any) => question.questionNumber);
-      setNotice(`Answer key extracted: ${result.statistics?.answersExtracted || 0} · mapped to questions: ${mapped} · missing: ${missing.length} · duplicates/invalid: ${(result.warnings || []).length}. Review mappings, then Save All Questions.`);
+      setNotice(`Answer key extracted: ${result.statistics?.answersExtracted || 0} · mapped to unanswered questions: ${mapped} · missing: ${missing.length} · conflicts preserved: ${conflicts.length} · duplicates/invalid: ${(result.warnings || []).length}. Review mappings, then Save All Questions.`);
       return true;
     } catch (cause: any) { setError(cause.message || 'Answer-key extraction failed.'); return false; } finally { extracting.current.delete(key); setBusy(false); }
   };
@@ -551,18 +551,15 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     if (previewWindow) { previewWindow.document.write(`<title>${form.title || 'Question paper preview'}</title><style>body{font-family:Arial;max-width:900px;margin:32px auto}article{border-bottom:1px solid #ddd;padding:12px 0}</style><h1>${form.title || 'Question paper preview'}</h1>${body}`); previewWindow.document.close(); }
   };
 
-  const inputFields = [
-    ['subjectId', 'Subject'], ['subjectName', 'Subject name (fallback if list is empty)'], ['title', 'Question paper title'], ['paperCode', 'Paper code'], ['chapter', 'Chapter / unit'],
-    ['examinationYear', 'Examination year'], ['maximumMarks', 'Maximum marks'],
-    ['readingTimeMinutes', 'Reading time (minutes)'], ['durationMinutes', 'Total duration (minutes)'],
-    ['finalUploadWindowSeconds', 'Final upload window (seconds)'],['uploadGraceMinutes','Upload-only grace (0–60 minutes)'],
+  const basicFields = [
+    ['title', 'Examination title'], ['examinationYear', 'Examination year'], ['maximumMarks', 'Maximum marks'], ['durationMinutes', 'Duration (minutes)'],
   ];
   const uploadOpensAt = form.submissionDeadlineAt
     ? toIstInput(new Date(new Date(`${form.submissionDeadlineAt}:00+05:30`).getTime() - Number(form.finalUploadWindowSeconds || 0) * 1_000))
     : '';
 
   const importButton = <div className="flex flex-wrap justify-end gap-2">{paper?.questionPaperAvailable && <button type="button" onClick={() => void importQuestionsFromPdf()} disabled={busy} className="rounded bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract questions from uploaded PDF</button>}{paper?.answerKeyAvailable && <button type="button" onClick={() => void importAnswersFromPdf()} disabled={busy} className="rounded bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">Extract answers from uploaded PDF</button>}</div>;
-  if (monitoringPaper && portal === 'up-board-class-10') return <UpBoardLiveMonitoring paper={monitoringPaper} onBack={() => setMonitoringPaper(null)} />;
+  if (monitoringPaper) return <UpBoardLiveMonitoring paper={monitoringPaper} portal={portal} onBack={() => setMonitoringPaper(null)} />;
   if (portal === 'up-board-class-10' && managementSection === 'weekly') return <UpBoardWeeklyManager papers={papers} onBack={() => setManagementSection('papers')} onReload={onReload} />;
   return <div className="space-y-5">
     {section===8&&portal === 'up-board-class-10' && <nav className="flex flex-wrap gap-2 rounded-xl bg-white p-2 ring-1 ring-slate-200"><button onClick={() => setManagementSection('papers')} className="rounded-lg bg-[#111B35] px-3 py-2 text-sm font-bold text-white">Question Paper Bank</button><button onClick={() => setManagementSection('weekly')} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100">Weekly Test Management</button></nav>}
@@ -571,9 +568,9 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     {!subjects.length && !loadError && !isLoading && <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">No subjects are available yet. Create one or retry before creating a paper.</div>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs font-bold uppercase tracking-widest text-blue-600">{boardLabel}</p><h2 className="text-2xl font-bold text-slate-900">Examination Management</h2></div>
-      <div className="flex flex-wrap gap-2"><button onClick={create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">+ Create New Examination</button>{portal === 'up-board-class-10' && <button onClick={createScienceMcq} className="rounded-lg border border-blue-300 px-4 py-2.5 text-sm font-bold text-blue-700">Science MCQ template</button>}{paper && <button onClick={() => duplicateExisting(paper)} disabled={busy} className="rounded-lg border px-4 py-2.5 text-sm font-bold disabled:opacity-50">Duplicate</button>}{paper && <button onClick={() => deleteExisting(paper)} disabled={busy} className="rounded-lg border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 disabled:opacity-50">Delete</button>}</div>
+      <div className="flex flex-wrap gap-2"><button onClick={create} className="rounded-lg bg-[#2563EB] px-4 py-2.5 text-sm font-bold text-white">+ Create New Examination</button>{paper && <button onClick={() => duplicateExisting(paper)} disabled={busy} className="rounded-lg border px-4 py-2.5 text-sm font-bold disabled:opacity-50">Duplicate</button>}{paper && <button onClick={() => deleteExisting(paper)} disabled={busy} className="rounded-lg border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 disabled:opacity-50">Delete</button>}</div>
     </header>
-    {portal === 'up-board-class-10' && paper && <div className="flex justify-end"><button type="button" onClick={() => setMonitoringPaper(paper)} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">Live Student Monitoring</button></div>}
+    {paper && <div className="flex justify-end"><button type="button" onClick={() => setMonitoringPaper(paper)} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">Live Student Monitoring</button></div>}
     {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
     {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
     {mcqMode && <div className={`rounded-lg border px-4 py-3 text-sm ${mcqReady ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
@@ -588,18 +585,14 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
       <aside className="rounded-xl bg-white p-3 ring-1 ring-slate-200"><p className="mb-3 text-sm font-bold">Saved examinations</p>{papers.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{papers.map((item) => { const liveStatus = item.lifecycleStatus || item.status; const isLive = liveStatus === 'LIVE'; const isPublished = item.status === 'PUBLISHED'; return <article key={item.id} className={`rounded-xl border p-3 text-sm ${paper?.id === item.id ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white'}`}><button onClick={() => select(item)} className="w-full text-left"><b className="block">{item.title}</b><span className="block text-xs text-slate-500">{item.subject?.name} · {item.paperCode}</span><span className="mt-1 block text-xs">{item.totalQuestions || item.questions?.length || 0} questions · {item.maximumMarks} marks · {item.durationMinutes} min · {item.examinationMode}</span><span className="mt-1 block text-xs font-bold">{liveStatus} · {item.registeredStudentsCount ?? item._count?.registrations ?? 0} registered · {item.participatingStudentsCount || 0} attempting · {item.submittedAnswerSheetsCount || 0} submitted</span></button><div className="mt-3 flex flex-wrap gap-1.5"><button type="button" onClick={() => select(item)} className="rounded border px-2 py-1 text-[11px] font-bold">Edit Test</button><button type="button" onClick={() => openQuestions(item)} className="rounded border px-2 py-1 text-[11px] font-bold">Questions</button><button type="button" onClick={() => previewExisting(item)} disabled={!item.questionPaperAvailable} className="rounded border px-2 py-1 text-[11px] font-bold disabled:opacity-40">Preview</button><><button type="button" onClick={() => { select(item); setNotice('Edit the IST start, registration and duration fields, then click Publish & Schedule.'); }} className="rounded border px-2 py-1 text-[11px] font-bold">Schedule</button>{!isPublished && <button type="button" onClick={() => publishExisting(item)} disabled={busy} className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40">Publish</button>}{isPublished && !isLive && <button type="button" onClick={() => publishExisting(item)} disabled={busy} className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40">Publish</button>}{!isLive && <button type="button" onClick={() => launchExisting(item)} disabled={busy || item.status === 'ARCHIVED'} className="rounded bg-orange-600 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40">Go Live Now</button>}{isLive && <button type="button" onClick={() => stopExisting(item)} disabled={busy} className="rounded bg-slate-800 px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40">Stop Live</button>}{isPublished && !isLive && <button type="button" onClick={() => changePublication(item, 'DRAFT')} disabled={busy} className="rounded border px-2 py-1 text-[11px] font-bold">Unpublish</button>}</><button type="button" onClick={() => openCopyChecking(item)} className="rounded border px-2 py-1 text-[11px] font-bold">Copy Checking</button><button type="button" onClick={() => setNotice(`Results for ${item.paperCode} are available after evaluation and result publication.`)} className="rounded border px-2 py-1 text-[11px] font-bold">Results</button><button type="button" onClick={() => setNotice(`Live monitoring for ${item.paperCode}: ${item.participatingStudentsCount || 0} attempting, ${item.submittedAnswerSheetsCount || 0} submitted.`)} className="rounded border px-2 py-1 text-[11px] font-bold">Live Monitoring</button>{item.status !== 'ARCHIVED' && <button type="button" onClick={() => changePublication(item, 'ARCHIVED')} className="rounded border border-amber-300 px-2 py-1 text-[11px] font-bold text-amber-800">Archive</button>}</div></article>; })}</div> : <p className="p-2 text-sm text-slate-500">No papers yet.</p>}</aside>
       <main className="min-w-0 overflow-hidden rounded-xl bg-white p-4 sm:p-6 ring-1 ring-slate-200">
         <div className="mb-5 flex items-center justify-between"><div><h3 className="text-lg font-bold">{paper ? 'Edit question paper' : 'Create question paper draft'}</h3><p className="text-sm text-slate-500">All schedule entries are saved in IST.</p></div><span className="rounded bg-slate-100 px-2 py-1 text-xs font-bold">{paper?.status || 'NEW'}</span></div>
+        <nav aria-label="Examination workflow" className="mb-5 grid gap-2 sm:grid-cols-5">{['Basic details', 'Add questions', 'Settings', 'Access & schedule', 'Preview & publish'].map((label, index) => <button key={label} type="button" onClick={() => setStep(index + 1)} className={`rounded-lg border px-3 py-2 text-left text-xs font-bold ${step === index + 1 ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-200 text-slate-600'}`}>{index + 1}. {label}</button>)}</nav>
         {form.examinationMode==='ONLINE_MCQ'&&<div className="my-4"><label><input type="checkbox" checked={!!form.shuffle} onChange={e=>set('shuffle',e.target.checked)}/> Shuffle questions per student</label><details><summary>Choose from Question Bank</summary>
- {bank.filter(q=>q.subjectId===form.subjectId&&q.kind==='MCQ'&&!q.archived).map(q=><button type="button" key={q.id} className="block text-left p-2 text-blue-700" onClick={()=>set('questions',[...form.questions,{title:q.title,optionA:q.options[0],optionB:q.options[1],optionC:q.options[2],optionD:q.options[3],correctOption:q.answer,maximumMarks:q.marks,questionNumber:String(form.questions.length+1)}])}>+ {q.chapter} · {q.title}</button>)}</details></div>}
-        <div className="grid gap-4 sm:grid-cols-2">{inputFields.map(([key, label]) => <label key={key} className="text-sm font-semibold text-slate-700">{label}{key === 'subjectId' ? <select value={form.subjectId} onChange={(event) => set(key, event.target.value)} className={`mt-1 w-full rounded-lg border p-2.5 text-sm ${fieldErrors[key] ? 'border-red-500 bg-red-50' : 'border-slate-300'}`}><option value="">Select subject</option>{subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · {subject.code}</option>)}</select> : <input required value={form[key]} onChange={(event) => set(key, event.target.value)} type={['examinationYear', 'maximumMarks', 'readingTimeMinutes', 'durationMinutes', 'finalUploadWindowSeconds'].includes(key) ? 'number' : 'text'} className={`mt-1 w-full rounded-lg border p-2.5 text-sm ${fieldErrors[key] ? 'border-red-500 bg-red-50' : 'border-slate-300'}`} />}{fieldErrors[key] && <span className="mt-1 block text-xs font-medium text-red-700">{fieldErrors[key]}</span>}</label>)}
-          <label className="text-sm font-semibold text-slate-700">Start time (IST)<input type="datetime-local" value={form.scheduledStartAt} onChange={(event) => set('scheduledStartAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
-          <label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" readOnly={portal === 'up-board-class-10' && form.examinationMode === 'WRITTEN_MCQ'} value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm read-only:bg-slate-50" /></label>
-          <label className="text-sm font-semibold text-slate-700">Registration opens (IST)<input type="datetime-local" value={form.registrationOpenAt} onChange={(event) => set('registrationOpenAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
-          <label className="text-sm font-semibold text-slate-700">Registration closes (IST)<input type="datetime-local" value={form.registrationCloseAt} onChange={(event) => set('registrationCloseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
-          <label className="text-sm font-semibold text-slate-700">Answer key release (IST)<input type="datetime-local" value={form.answerKeyReleaseAt||''} onChange={(event) => set('answerKeyReleaseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>
-        </div>
-        {uploadOpensAt && <p className="mt-2 text-xs font-medium text-slate-600">Final PDF upload opens at <b>{uploadOpensAt.replace('T', ' ')} IST</b> and the deadline is calculated from the selected duration.</p>}
-        {portal === 'up-board-class-10' && <label className="mt-4 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-950"><input type="checkbox" checked={Boolean(form.cameraMonitoringEnabled)} onChange={(event) => set('cameraMonitoringEnabled', event.target.checked)} /><span><b>Live Camera Monitoring</b><span className="ml-2 font-normal text-emerald-800">Ask the student for consent and show a live video preview to authorised administrators. No audio, recording or storage.</span></span></label>}
-        <div className="mt-4 grid gap-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4 sm:grid-cols-4"><label className="text-sm font-semibold text-slate-700">Examination mode<select value={form.examinationMode} onChange={(event) => set('examinationMode', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="WRITTEN_MCQ">Written MCQ with PDF answer sheet</option><option value="ONLINE_MCQ">Online MCQ examination</option><option value="WRITTEN">Written / subjective examination</option></select></label><label className="flex items-center gap-2 pt-6 text-sm font-semibold text-slate-700"><input type="checkbox" checked={form.registrationRequired !== false} onChange={(event) => set('registrationRequired', event.target.checked)} />Require registration</label><label className="flex items-center gap-2 pt-6 text-sm font-semibold text-slate-700"><input type="checkbox" checked={Boolean(form.negativeMarkingEnabled)} onChange={(event) => set('negativeMarkingEnabled', event.target.checked)} />Enable negative marking</label><label className="text-sm font-semibold text-slate-700">Negative marks per incorrect answer<input disabled={!form.negativeMarkingEnabled} min="0" step="0.25" type="number" value={form.negativeMarks} onChange={(event) => set('negativeMarks', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm disabled:bg-slate-100" /></label></div>
+ {eligibleBankQuestions.map(q=><button type="button" key={q.id} className="block text-left p-2 text-blue-700" onClick={()=>set('questions',[...form.questions,{title:q.title,optionA:q.options[0],optionB:q.options[1],optionC:q.options[2],optionD:q.options[3],correctOption:q.answer,maximumMarks:q.marks,questionNumber:String(form.questions.length+1)}])}>+ {q.chapter} · {q.title}</button>)}{eligibleBankQuestions.length === 100 && <p className="p-2 text-xs text-slate-500">Showing the first 100 matching bank questions. Refine the subject/chapter in Question Bank for larger sets.</p>}</details></div>}
+        <section className="rounded-xl border border-slate-200 p-4"><p className="mb-3 text-xs font-bold uppercase tracking-wide text-blue-700">1. Basic examination details</p><div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold text-slate-700">Subject<div className="mt-1 flex gap-2"><select value={form.subjectId} onChange={(event) => setSubject(event.target.value)} className={`min-w-0 flex-1 rounded-lg border p-2.5 text-sm ${fieldErrors.subjectId ? 'border-red-500 bg-red-50' : 'border-slate-300'}`}><option value="">Select enabled subject</option>{subjects.filter((subject) => subject.isEnabled !== false).map((subject) => <option key={subject.id} value={subject.id}>{subject.name} · {subject.code}</option>)}</select>{onManageSubjects && <button type="button" onClick={onManageSubjects} className="shrink-0 rounded-lg border border-blue-300 px-3 text-sm font-bold text-blue-700">Add subject</button>}</div>{fieldErrors.subjectId && <span className="mt-1 block text-xs font-medium text-red-700">{fieldErrors.subjectId}</span>}</label><label className="text-sm font-semibold text-slate-700">Chapter / unit<div className="mt-1 flex gap-2"><select disabled={!form.subjectId} value={form.chapter || ''} onChange={(event) => set('chapter', event.target.value)} className="min-w-0 flex-1 rounded-lg border border-slate-300 p-2.5 text-sm disabled:bg-slate-100"><option value="">Full syllabus / no chapter</option>{selectedChapters.map((chapter: any) => <option key={chapter.id} value={chapter.title}>{chapter.position ? `${chapter.position}. ` : ''}{chapter.title}</option>)}</select>{onManageSubjects && <button type="button" onClick={onManageSubjects} className="shrink-0 rounded-lg border border-blue-300 px-3 text-sm font-bold text-blue-700">Add chapter</button>}</div>{form.subjectId && !selectedChapters.length && <span className="mt-1 block text-xs text-amber-700">No published chapters in the active academic session. Use Add chapter to create one.</span>}</label><label className="text-sm font-semibold text-slate-700">Medium<select value={form.medium} onChange={(event) => set('medium', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="HINDI">Hindi</option><option value="ENGLISH">English</option><option value="BILINGUAL">Bilingual</option></select></label>{basicFields.map(([key, label]) => <label key={key} className="text-sm font-semibold text-slate-700">{label}<input required value={form[key]} onChange={(event) => set(key, event.target.value)} type={['examinationYear', 'maximumMarks', 'durationMinutes'].includes(key) ? 'number' : 'text'} className={`mt-1 w-full rounded-lg border p-2.5 text-sm ${fieldErrors[key] ? 'border-red-500 bg-red-50' : 'border-slate-300'}`} />{fieldErrors[key] && <span className="mt-1 block text-xs font-medium text-red-700">{fieldErrors[key]}</span>}</label>)}</div><p className="mt-3 text-xs text-slate-500">Paper code is generated securely by the server when the first draft is saved{paper?.paperCode ? `: ${paper.paperCode}` : '.'}</p></section>
+        {(section === 8 || form.scheduledStartAt || form.registrationRequired) && <section className="mt-5 rounded-xl border border-slate-200 p-4"><p className="mb-3 text-xs font-bold uppercase tracking-wide text-blue-700">4. Access and scheduling</p><div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold text-slate-700">Start time (IST)<input type="datetime-local" value={form.scheduledStartAt} onChange={(event) => set('scheduledStartAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label><label className="text-sm font-semibold text-slate-700">Submission deadline (IST)<input type="datetime-local" readOnly={mcqMode} value={form.submissionDeadlineAt} onChange={(event) => set('submissionDeadlineAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm read-only:bg-slate-50" /></label><label className="text-sm font-semibold text-slate-700">Registration opens (IST)<input type="datetime-local" value={form.registrationOpenAt} onChange={(event) => set('registrationOpenAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label><label className="text-sm font-semibold text-slate-700">Registration closes (IST)<input type="datetime-local" value={form.registrationCloseAt} onChange={(event) => set('registrationCloseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>{mcqMode && <label className="text-sm font-semibold text-slate-700">Answer key release (IST)<input type="datetime-local" value={form.answerKeyReleaseAt||''} onChange={(event) => set('answerKeyReleaseAt', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label>}</div></section>}
+        {!mcqMode && uploadOpensAt && <p className="mt-2 text-xs font-medium text-slate-600">Final answer-sheet upload opens at <b>{uploadOpensAt.replace('T', ' ')} IST</b> and the deadline is calculated from the selected duration.</p>}
+        <label className="mt-4 flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-950"><input type="checkbox" checked={Boolean(form.cameraMonitoringEnabled)} onChange={(event) => set('cameraMonitoringEnabled', event.target.checked)} /><span><b>Live Camera Monitoring</b><span className="ml-2 font-normal text-emerald-800">Ask the student for consent and show a live video preview to authorised administrators. No audio, recording or storage.</span></span></label>
+        <section className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4"><p className="mb-3 text-xs font-bold uppercase tracking-wide text-blue-700">3. Examination settings</p><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><label className="text-sm font-semibold text-slate-700">Examination mode<select value={form.examinationMode} onChange={(event) => set('examinationMode', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm"><option value="ONLINE_MCQ">Online MCQ examination</option><option value="WRITTEN">Written / subjective examination</option><option value="WRITTEN_MCQ">Hybrid MCQ with answer-sheet upload</option></select></label><label className="flex items-center gap-2 pt-6 text-sm font-semibold text-slate-700"><input type="checkbox" checked={form.registrationRequired !== false} onChange={(event) => set('registrationRequired', event.target.checked)} />Require registration</label>{mcqMode ? <><label className="flex items-center gap-2 pt-6 text-sm font-semibold text-slate-700"><input type="checkbox" checked={Boolean(form.negativeMarkingEnabled)} onChange={(event) => set('negativeMarkingEnabled', event.target.checked)} />Enable negative marking</label><label className="text-sm font-semibold text-slate-700">Negative marks per incorrect answer<input disabled={!form.negativeMarkingEnabled} min="0" step="0.25" type="number" value={form.negativeMarks} onChange={(event) => set('negativeMarks', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm disabled:bg-slate-100" /></label></> : <><label className="text-sm font-semibold text-slate-700">Reading time (minutes)<input min="0" type="number" value={form.readingTimeMinutes} onChange={(event) => set('readingTimeMinutes', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label><label className="text-sm font-semibold text-slate-700">Final answer-sheet window (seconds)<input min="30" max="3600" type="number" value={form.finalUploadWindowSeconds} onChange={(event) => set('finalUploadWindowSeconds', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label><label className="text-sm font-semibold text-slate-700">Upload grace (minutes)<input min="0" max="60" type="number" value={form.uploadGraceMinutes} onChange={(event) => set('uploadGraceMinutes', event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" /></label></>}</div></section>
         <label className="mt-4 block text-sm font-semibold text-slate-700">Instructions<textarea value={form.instructions} onChange={(event) => set('instructions', event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-sm" placeholder="One instruction per line" /></label>
         {['WRITTEN_MCQ', 'ONLINE_MCQ'].includes(form.examinationMode) && <section data-board-questions className="mt-6 rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="font-bold">MCQ question editor — administrator only</h4><p className="text-sm text-slate-500">Question text and options are editable. Correct answers stay private and are never sent to students.</p></div><div className="flex flex-wrap gap-2"><button type="button" onClick={addQuestion} className="rounded border border-blue-300 px-3 py-2 text-sm font-bold text-blue-700">Add Question</button><button type="button" onClick={() => save('DRAFT')} disabled={busy} className="rounded bg-[#111B35] px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Save All Questions</button><button type="button" onClick={previewQuestions} className="rounded border border-slate-300 px-3 py-2 text-sm font-bold">Preview Question Paper</button></div></div><div className="mt-4 flex flex-wrap gap-1">{form.questions.map((_: any, index: number) => <button key={index} type="button" onClick={() => document.getElementById(`question-row-${index}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="h-8 w-8 rounded border text-xs font-bold">{index + 1}</button>)}</div>{form.questions.length > 0 && <div className="mt-4 max-h-[620px] space-y-3 overflow-auto pr-1">{form.questions.map((question: any, index: number) => <div id={`question-row-${index}`} key={index} className="rounded-lg border border-slate-200 p-3"><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><b>Question {index + 1}</b><div className="flex gap-1"><button type="button" onClick={() => moveQuestion(index, -1)} className="rounded border px-2 py-1 text-xs">↑</button><button type="button" onClick={() => moveQuestion(index, 1)} className="rounded border px-2 py-1 text-xs">↓</button><button type="button" onClick={() => duplicateQuestion(index)} className="rounded border px-2 py-1 text-xs">Duplicate</button><button type="button" onClick={() => deleteQuestion(index)} className="rounded border border-red-200 px-2 py-1 text-xs text-red-700">Delete</button></div></div><textarea value={question.title || ''} onChange={(event) => updateQuestion(index, 'title', event.target.value)} rows={2} placeholder="Complete question text" className="mb-2 w-full rounded border p-2 text-sm" /><div className="grid gap-2 sm:grid-cols-2"><input value={question.optionA || ''} onChange={(event) => updateQuestion(index, 'optionA', event.target.value)} placeholder="Option A" className="rounded border p-2 text-sm" /><input value={question.optionB || ''} onChange={(event) => updateQuestion(index, 'optionB', event.target.value)} placeholder="Option B" className="rounded border p-2 text-sm" /><input value={question.optionC || ''} onChange={(event) => updateQuestion(index, 'optionC', event.target.value)} placeholder="Option C" className="rounded border p-2 text-sm" /><input value={question.optionD || ''} onChange={(event) => updateQuestion(index, 'optionD', event.target.value)} placeholder="Option D" className="rounded border p-2 text-sm" /></div><div className="mt-2 grid gap-2 sm:grid-cols-3"><select value={question.correctOption || ''} onChange={(event) => updateQuestion(index, 'correctOption', event.target.value)} className="rounded border p-2 text-sm"><option value="">Correct answer</option>{['A', 'B', 'C', 'D'].map((option) => <option key={option}>{option}</option>)}</select><input min="0" step="0.25" type="number" value={question.maximumMarks ?? 1} onChange={(event) => updateQuestion(index, 'maximumMarks', event.target.value)} className="rounded border p-2 text-sm" placeholder="Maximum marks" /><input value={question.markingGuidance || ''} onChange={(event) => updateQuestion(index, 'markingGuidance', event.target.value)} className="rounded border p-2 text-sm" placeholder="Optional explanation" /></div></div>)}</div>}{form.questions.length > 0 && !mcqReady && <p className="mt-3 text-sm text-amber-800">Complete the configured question set and validation checks before publication. The Answer Key PDF remains optional for UP Board only when every answer is reviewed.</p>}</section>}
         <section className="mt-6"><div className="mb-3"><h4 className="text-base font-bold">Private PDF uploads</h4><p className="text-sm text-slate-500">{paper ? `Saved draft: ${paper.paperCode} · Secure ID ${paper.id}` : 'Selecting a valid PDF creates one draft automatically when the highlighted examination details are complete.'}</p></div><div className="grid gap-3 md:grid-cols-3">{(Object.keys(assetLabels) as AssetKind[]).map((kind) => <div key={kind} className="rounded-xl border border-slate-300 p-4" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(kind, event.dataTransfer.files?.[0]); }}><b className="block text-sm">{assetLabels[kind]}</b><p className="my-2 text-xs text-slate-500">PDF · 15 MB maximum · {available(kind) ? 'Verified' : progress[kind] !== undefined && progress[kind] < 100 ? `Uploading/extracting ${progress[kind]}%` : uploadErrors[kind] ? `Storage upload failed: ${uploadErrors[kind]}` : queuedFiles[kind] ? 'Selected — waiting for required details or retry' : kind === 'QUESTION_PAPER' && form.examinationMode === 'ONLINE_MCQ' ? 'Optional private PDF storage for online MCQ' : kind === 'QUESTION_PAPER' ? 'Required before publishing written exams' : 'Optional private administration file'}</p><input id={`${kind}-${paper?.id || 'new'}`} type="file" accept="application/pdf" className="hidden" onChange={(event) => chooseFile(kind, event.target.files?.[0])} /><div className="flex flex-wrap gap-2"><label htmlFor={`${kind}-${paper?.id || 'new'}`} className="cursor-pointer rounded bg-[#2563EB] px-3 py-2 text-xs font-bold text-white">{available(kind) ? 'Replace PDF' : paper ? 'Upload PDF' : 'Select PDF'}</label>{available(kind) && <button onClick={() => preview(kind)} className="rounded border px-3 py-2 text-xs font-bold">Preview</button>}{retryFiles[kind] && progress[kind] === 0 && <button onClick={() => chooseFile(kind, retryFiles[kind])} className="rounded border border-amber-300 px-3 py-2 text-xs font-bold text-amber-800">Retry storage upload</button>}</div>{progress[kind] !== undefined && <div className="mt-3 h-2 overflow-hidden rounded bg-slate-100"><div className="h-full bg-blue-600" style={{ width: `${progress[kind]}%` }} /></div>}</div>)}</div></section>

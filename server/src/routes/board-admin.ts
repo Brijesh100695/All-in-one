@@ -20,7 +20,12 @@ export const settingsOf = (term: any) => term?.settings || {};
 export async function boardRegistrationOpen(board: BoardAssignment) {
   const term = await prisma.boardTerm.findUnique({ where: { board } });
   const s = settingsOf(term);
-  return s.registration !== false && s.status !== "DRAFT" && !s.comingSoon;
+  const now = Date.now();
+  const opens = s.registrationOpenAt ? Date.parse(s.registrationOpenAt) : NaN;
+  const closes = s.registrationCloseAt ? Date.parse(s.registrationCloseAt) : NaN;
+  return s.registration !== false && s.status === "ACTIVE" && !s.comingSoon &&
+    (!Number.isFinite(opens) || now >= opens) &&
+    (!Number.isFinite(closes) || now <= closes);
 }
 export function isPaid(sub: any, slug: string) {
   const p = sub.payment;
@@ -119,7 +124,7 @@ export function registerBoardAdmin(
         });
       }
     } else if (user.role === "STUDENT") {
-      if (settings.status === "DRAFT" || settings.comingSoon)
+      if (settings.status !== "ACTIVE" || settings.comingSoon)
         return void res
           .status(403)
           .json({ error: "This Board portal is not open yet." });
@@ -502,7 +507,7 @@ export function registerBoardAdmin(
       if (
         !title ||
         !nextSession ||
-        !valid(b.status, ["ACTIVE", "DRAFT"]) ||
+        !valid(b.status, ["ACTIVE", "DRAFT", "COMING_SOON", "ARCHIVED"]) ||
         !valid(b.accessMode, ["FREE", "PREMIUM"]) ||
         !Number.isInteger(duration) ||
         duration < 2 ||
@@ -513,6 +518,24 @@ export function registerBoardAdmin(
         (examAt && !Number.isFinite(+examAt))
       )
         return bad("Check title, session, date, duration and upload limit.");
+      const sessionStartAt = b.sessionStartAt ? new Date(b.sessionStartAt) : null;
+      const sessionEndAt = b.sessionEndAt ? new Date(b.sessionEndAt) : null;
+      const registrationOpenAt = b.registrationOpenAt ? new Date(b.registrationOpenAt) : null;
+      const registrationCloseAt = b.registrationCloseAt ? new Date(b.registrationCloseAt) : null;
+      if ([sessionStartAt, sessionEndAt, registrationOpenAt, registrationCloseAt].some((value) => value && !Number.isFinite(+value)) ||
+        (sessionStartAt && sessionEndAt && sessionEndAt <= sessionStartAt) ||
+        (registrationOpenAt && registrationCloseAt && registrationCloseAt <= registrationOpenAt))
+        return bad("Check the academic-session and registration dates.");
+      const dashboardSource = b.dashboard && typeof b.dashboard === "object" ? b.dashboard : {};
+      const dashboard = {
+        welcomeTitle: str(dashboardSource.welcomeTitle, 120),
+        banner: str(dashboardSource.banner, 500),
+        sectionOrder: Array.isArray(dashboardSource.sectionOrder) ? dashboardSource.sectionOrder.filter((value: unknown) => typeof value === "string").slice(0, 12) : [],
+        quickAccess: Array.isArray(dashboardSource.quickAccess) ? dashboardSource.quickAccess.filter((value: unknown) => typeof value === "string").slice(0, 8) : [],
+        featuredSubjectIds: Array.isArray(dashboardSource.featuredSubjectIds) ? dashboardSource.featuredSubjectIds.filter((value: unknown) => typeof value === "string").slice(0, 8) : [],
+        featuredNoteIds: Array.isArray(dashboardSource.featuredNoteIds) ? dashboardSource.featuredNoteIds.filter((value: unknown) => typeof value === "string").slice(0, 8) : [],
+        featuredPaperIds: Array.isArray(dashboardSource.featuredPaperIds) ? dashboardSource.featuredPaperIds.filter((value: unknown) => typeof value === "string").slice(0, 8) : [],
+      };
       const settings = {
         title,
         description,
@@ -520,8 +543,12 @@ export function registerBoardAdmin(
         examAt: examAt?.toISOString() || null,
         status: b.status,
         accessMode: b.accessMode,
-        comingSoon: b.comingSoon === true,
+        comingSoon: b.status === "COMING_SOON" || b.comingSoon === true,
         registration: b.registration !== false,
+        sessionStartAt: sessionStartAt?.toISOString() || null,
+        sessionEndAt: sessionEndAt?.toISOString() || null,
+        registrationOpenAt: registrationOpenAt?.toISOString() || null,
+        registrationCloseAt: registrationCloseAt?.toISOString() || null,
         welcome: str(b.welcome, 250),
         announcement: str(b.announcement, 500),
         language: b.language === "hi" ? "hi" : "en",
@@ -536,6 +563,7 @@ export function registerBoardAdmin(
           "live",
           "papers",
         ].filter((k) => Array.isArray(b.hidden) && b.hidden.includes(k)),
+        dashboard,
       };
       const publish = b.action === "publish";
       const portal = await ensureBoardPortalRegistry(board);
@@ -555,7 +583,7 @@ export function registerBoardAdmin(
             data: {
               title,
               description,
-              status: settings.status,
+              status: settings.status === "ARCHIVED" ? "ARCHIVED" : settings.status === "ACTIVE" ? "ACTIVE" : "DRAFT",
               isComingSoon: settings.comingSoon,
               accessMode: settings.accessMode,
               portalHeadline: settings.welcome,

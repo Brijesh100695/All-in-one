@@ -1144,7 +1144,7 @@ export const api = {
   // Board Class 10 written-practice portals (separate from CBT APIs).
   boardLearning:(portal:string,admin=false,body?:unknown)=>request<any>(`/${portal}/${admin?'admin/':''}learning`,body?{method:'POST',body:JSON.stringify(body)}:{}),
   boardResource:(portal:string,id:string,kind:string)=>request<any>(`/${portal}/papers/${id}/resource/${kind}`),
-  boardNote:(portal:string,id:string)=>request<any>(`/${portal}/notes/${id}/file`),
+  boardNote:(portal:string,id:string,download=false)=>request<any>(`/${portal}/notes/${id}/file${download ? '?download=1' : ''}`),
   unpublishBoardResult:(portal:string,id:string)=>request<any>(`/${portal}/admin/submissions/${id}/unpublish`,{method:'POST'}),
   getBoardPublic: (portal = 'up-board-class-10') => request<any>(`/${portal}/public`),
   getBoardPapers: (portal = 'up-board-class-10', params?: { type?: string; subjectId?: string }) => request<any>(`/${portal}/papers?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
@@ -1161,7 +1161,7 @@ export const api = {
   // student clicks Submit; the server validates and persists this snapshot in
   // the same transaction as the final result.
   submitBoardAttempt: (portal: string, attemptId: string, answers?: Record<string, string>) => request<any>(`/${portal}/attempts/${attemptId}/submit`, { method: 'POST', ...(answers ? { body: JSON.stringify({ answers }) } : {}) }),
-  createBoardCameraSession: (portal: string, attemptId: string, offer: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session`, { method: 'POST', body: JSON.stringify({ offer }) }),
+  createBoardCameraSession: (portal: string, attemptId: string, offer: string, deviceType?: 'MOBILE' | 'TABLET' | 'DESKTOP' | 'UNKNOWN') => request<any>(`/${portal}/attempts/${attemptId}/camera/session`, { method: 'POST', body: JSON.stringify({ offer, deviceType }) }),
   getBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`),
   updateBoardCameraSession: (portal: string, attemptId: string, sessionId: string, status: 'CONNECTED' | 'DISCONNECTED' | 'CLOSED') => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   closeBoardCameraSession: (portal: string, attemptId: string, sessionId: string) => request<any>(`/${portal}/attempts/${attemptId}/camera/session/${sessionId}`, { method: 'DELETE' }),
@@ -1175,6 +1175,7 @@ export const api = {
   createBoardSubject: (portal: string, data: any) => request<any>(`/${portal}/admin/subjects`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardSubject: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/subjects/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   getBoardAdminPapers: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/papers`),
+  getBoardStorageStatus: (portal = 'up-board-class-10') => request<any>(`/${portal}/admin/storage/status`),
   createBoardPaper: (portal: string, data: any) => request<any>(`/${portal}/admin/papers`, { method: 'POST', body: JSON.stringify(data) }),
   updateBoardPaper: (portal: string, id: string, data: any) => request<any>(`/${portal}/admin/papers/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   duplicateBoardPaper: (portal: string, id: string, title?: string) => request<any>(`/${portal}/admin/papers/${id}/duplicate`, { method: 'POST', body: JSON.stringify({ title }) }),
@@ -1221,7 +1222,7 @@ export const api = {
   rescheduleUpBoardWeeklyTest: (id: string, data: any) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/reschedule`, { method: 'POST', body: JSON.stringify(data) }),
   cancelUpBoardWeeklyTest: (id: string, reason?: string) => request<any>(`/up-board-class-10/admin/weekly-tests/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
   getUpBoardNotes: (params?: { subjectId?: string; chapter?: string; search?: string }) => request<any>(`/up-board-class-10/notes?${new URLSearchParams(params as Record<string, string> || {}).toString()}`),
-  getUpBoardNoteUrl: (id: string) => request<any>(`/up-board-class-10/notes/${id}/file`),
+  getUpBoardNoteUrl: (id: string, download = false) => request<any>(`/up-board-class-10/notes/${id}/file${download ? '?download=1' : ''}`),
   getUpBoardAdminNotes: (portal='up-board-class-10') => request<any>(`/${portal}/admin/notes`),
   createUpBoardNote: (portal:string,data: any) => request<any>(`/${portal}/admin/notes`, { method: 'POST', body: JSON.stringify(data) }),
   updateUpBoardNote: (portal:string,id: string, data: any) => request<any>(`/${portal}/admin/notes/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
@@ -1236,6 +1237,9 @@ export const api = {
   }),
   getUpBoardAdminNoteUrl: (portal:string,id: string) => request<any>(`/${portal}/admin/notes/${id}/file`),
   getBoardSubmissions: (portal = 'up-board-class-10', status?: string) => request<any>(`/${portal}/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+  getBoardCameraSessions: (portal: string, paperId: string) => request<any>(`/${portal}/admin/papers/${paperId}/camera/sessions`),
+  answerBoardCameraSession: (portal: string, sessionId: string, answer: string) => request<any>(`/${portal}/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),
+  // Legacy aliases retained for existing UP Board routes during rollout.
   getUpBoardCameraSessions: (paperId: string) => request<any>(`/up-board-class-10/admin/papers/${paperId}/camera/sessions`),
   answerUpBoardCameraSession: (sessionId: string, answer: string) => request<any>(`/up-board-class-10/admin/camera/sessions/${sessionId}/answer`, { method: 'POST', body: JSON.stringify({ answer }) }),
   getBoardSubmission: (portal: string, attemptId: string) => request<any>(`/${portal}/admin/submissions/${attemptId}`),
