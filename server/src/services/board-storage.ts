@@ -7,7 +7,9 @@ const hmac = (key: crypto.BinaryLike, value: string) => crypto.createHmac('sha25
 const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
 type Provider = 's3' | 'cloudinary';
-type StorageConfig = { provider: Provider; endpoint?: string; bucket?: string; accessKey?: string; secret?: string; region: string };
+type S3StorageConfig = { provider: 's3'; endpoint: string; bucket: string; accessKey: string; secret: string; region: string };
+type CloudinaryStorageConfig = { provider: 'cloudinary'; cloudName: string; apiKey: string; apiSecret: string; region: 'auto' };
+type StorageConfig = S3StorageConfig | CloudinaryStorageConfig;
 
 function provider(): Provider {
   const configured = clean(process.env.BOARD_STORAGE_PROVIDER).toLowerCase();
@@ -97,9 +99,14 @@ function s3Presign(method: 'GET' | 'PUT' | 'HEAD', key: string, contentType?: st
 
 function cloudinaryDownload(storageKey: string, expires = 300) {
   const ref = cloudinaryRefParts(storageKey); if (!ref) throw new Error('Invalid Cloudinary storage reference.');
-  const config = requireStorageConfig('cloudinary');
+  const config = requireStorageConfig('cloudinary') as CloudinaryStorageConfig;
   cloudinary.config({ cloud_name: config.cloudName, api_key: config.apiKey, api_secret: config.apiSecret, secure: true });
-  return cloudinary.utils.private_download_url(ref.publicId, ref.format, { resource_type: ref.resourceType, type: 'authenticated', expires_at: Math.floor(Date.now() / 1000) + expires });
+  // Keep the same raw/image public-id triplet used during upload.  In
+  // particular, do not append `.pdf` to a raw public ID: Cloudinary treats
+  // the format as a separate value and doing both produces a signed URL for a
+  // different object, which previously surfaced only as a generic download
+  // validation failure.
+  return cloudinary.utils.private_download_url(ref.publicId, ref.format, { resource_type: ref.resourceType as any, type: 'authenticated', attachment: false, expires_at: Math.floor(Date.now() / 1000) + expires });
 }
 
 export function presignObject(method: 'GET' | 'PUT' | 'HEAD', key: string, contentType?: string, expires = 900) {
@@ -113,14 +120,14 @@ export function presignObject(method: 'GET' | 'PUT' | 'HEAD', key: string, conte
 export async function uploadBuffer(storageKey: string, body: Buffer, contentType: string) {
   const config = requireStorageConfig(cloudinaryRefParts(storageKey) ? 'cloudinary' : 's3');
   if (config.provider === 's3') {
-    const response = await fetch(s3Presign('PUT', storageKey, contentType, 900), { method: 'PUT', headers: { 'Content-Type': contentType }, body });
+    const response = await fetch(s3Presign('PUT', storageKey, contentType, 900), { method: 'PUT', headers: { 'Content-Type': contentType }, body: body as any });
     if (!response.ok) throw new Error(`Private storage upload failed (${response.status}).`);
     return body.length;
   }
   const ref = cloudinaryRefParts(storageKey); if (!ref) throw new Error('Invalid Cloudinary storage reference.');
   cloudinary.config({ cloud_name: config.cloudName, api_key: config.apiKey, api_secret: config.apiSecret, secure: true });
   await new Promise<void>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream({ resource_type: ref.resourceType, type: 'authenticated', public_id: ref.publicId, format: ref.format, overwrite: true, invalidate: true }, (error) => error ? reject(error) : resolve());
+    const stream = cloudinary.uploader.upload_stream({ resource_type: ref.resourceType as 'raw' | 'image', type: 'authenticated', public_id: ref.publicId, format: ref.format, overwrite: true, invalidate: true }, (error) => error ? reject(error) : resolve());
     stream.end(body);
   });
   return body.length;
@@ -128,7 +135,13 @@ export async function uploadBuffer(storageKey: string, body: Buffer, contentType
 
 export async function downloadBuffer(storageKey: string) {
   const response = await fetch(presignObject('GET', storageKey, undefined, 120));
-  if (!response.ok) throw new Error('Stored PDF could not be downloaded for validation.');
+  if (!response.ok) {
+    const provider = cloudinaryRefParts(storageKey) ? 'Cloudinary' : 'S3-compatible storage';
+    const detail = response.headers.get('x-cld-error') || response.statusText || 'no provider error was returned';
+    const error: any = new Error(`${provider} could not return the private file for validation (${response.status}: ${detail}). Verify the resource type, authenticated delivery configuration, object key and bucket/provider permissions.`);
+    error.code = 'STORAGE_DOWNLOAD_FAILED'; error.statusCode = response.status === 401 || response.status === 403 ? 503 : 400;
+    throw error;
+  }
   return Buffer.from(await response.arrayBuffer());
 }
 

@@ -62,9 +62,28 @@ async function canAccessPaper(req: Request, paper: { id: string; accessType: str
   });
 }
 
+async function extractPdfText(buffer: Buffer) {
+  let pageNumber = 0;
+  const parsed = await pdfParse(buffer, {
+    version: 'v2.0.550',
+    pagerender: async (page: any) => {
+      pageNumber += 1;
+      const content = await page.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false });
+      const lines = new Map<number, any[]>();
+      for (const item of content.items || []) {
+        const y = Math.round(Number(item.transform?.[5] || 0));
+        const row = lines.get(y) || []; row.push(item); lines.set(y, row);
+      }
+      const text = [...lines.entries()].sort(([a], [b]) => b - a).map(([, row]) => row.sort((a, b) => Number(a.transform?.[4] || 0) - Number(b.transform?.[4] || 0)).map((item) => String(item.str || '')).join('')).join('\n');
+      return `\n[[PAGE:${pageNumber}]]\n${text}`;
+    },
+  });
+  const text = String(parsed.text || '').normalize('NFC');
+  return { text, pages: Number(parsed.numpages || pageNumber || 0), corruptGlyphs: (text.match(/\uFFFD|[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length };
+}
 async function extractMcqQuestions(buffer: Buffer) {
-  const parsed = await pdfParse(buffer);
-  return parseMcqQuestionsText(String(parsed.text || ''));
+  const extracted = await extractPdfText(buffer);
+  return { ...parseMcqQuestionsText(extracted.text), pages: extracted.pages, corruptGlyphs: extracted.corruptGlyphs };
 }
 export function parseMcqQuestionsText(rawText: string) {
   const sourceText = String(rawText || '').normalize('NFC');
@@ -73,10 +92,11 @@ export function parseMcqQuestionsText(rawText: string) {
   let current: any = null;
   let answerKeySection = false;
   const embeddedAnswers = new Map<string, string>();
+  let sourcePage: number | null = null;
   const questionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:]\s*|\s+)(.*)$/u;
   const standaloneQuestionPattern = /^(?:Q(?:uestion)?\s*|प्रश्न\s*)?(\d{1,3})\s*$/u;
   const optionPattern = /(?:\(([ABCDकखगघ])\)|\[([ABCDकखगघ])\]|(?:^|\s)([ABCD])\s*[.)\-:]|(?:^|\s)([कखगघ])\s*[.)\-:]|(?:^|\s)(?:Option\s*)?([ABCD])\s*\))\s*/giu;
-  const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCD]\b/gi;
+  const answerPairPattern = /\b\d{1,3}\s*[-.:]\s*[ABCDकखगघ]\b/giu;
   const answerOption = (value: string) => ({ A: 'A', B: 'B', C: 'C', D: 'D', क: 'A', ख: 'B', ग: 'C', घ: 'D' } as Record<string, string | undefined>)[value.toUpperCase()] || null;
   const extractMarks = (value: string) => {
     // Marks may appear before inline options, at the end of a line, or in
@@ -89,6 +109,7 @@ export function parseMcqQuestionsText(rawText: string) {
     return { text: value.replace(match[0], '').trim(), marks };
   };
   for (const line of lines) {
+    const page = /^\[\[PAGE:(\d+)\]\]$/.exec(line); if (page) { sourcePage = Number(page[1]); continue; }
     if (/^(?:answer\s*key|answer|उत्तर\s*माला|उत्तरमाला|correct\s*answers?)/i.test(line)) { answerKeySection = true; if (current) { rows.push(current); current = null; } }
     if (answerKeySection || (line.match(answerPairPattern) || []).length >= 3) {
       for (const match of line.matchAll(/(?:^|[\s,;|])(?:Q(?:uestion)?\.?\s*|प्रश्न\s*)?(\d{1,3})\s*(?:[.)\-:–—]|(?=\s))\s*[\(\[]?([ABCDकखगघ])\)?\]?/giu)) {
@@ -101,7 +122,7 @@ export function parseMcqQuestionsText(rawText: string) {
     const question = standaloneQuestion || line.match(questionPattern);
     const rawContent = standaloneQuestion ? '' : question ? question[2] : line;
     const { text: content, marks } = extractMarks(rawContent);
-    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: marks || 1, correctOption: '', markingGuidance: '' }; }
+    if (question) { if (current) rows.push(current); current = { questionNumber: question[1], title: '', optionA: '', optionB: '', optionC: '', optionD: '', maximumMarks: marks || 1, correctOption: '', markingGuidance: '', sourcePage }; }
     if (!current) continue;
     if (marks && current.title) current.maximumMarks = marks;
     const markers = [...content.matchAll(optionPattern)];
@@ -126,18 +147,23 @@ export function parseMcqQuestionsText(rawText: string) {
     }
   }
   if (current) rows.push(current);
-  const questions = rows.filter((row) => row.title).slice(0, 200).map((row) => ({ ...row, correctOption: embeddedAnswers.get(String(row.questionNumber)) || row.correctOption || '' }));
+  const questions = rows.filter((row) => row.title).slice(0, 200).map((row) => {
+    const options = ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length;
+    const confidence = Math.max(0, Math.min(100, (row.title ? 35 : 0) + options * 15 + (row.sourcePage ? 5 : 0)));
+    return { ...row, correctOption: embeddedAnswers.get(String(row.questionNumber)) || row.correctOption || '', extractionConfidence: confidence, reviewStatus: confidence === 100 ? 'REVIEW_REQUIRED' : 'REVIEW_REQUIRED' };
+  });
   const optionCount = questions.reduce((sum, row) => sum + ['optionA', 'optionB', 'optionC', 'optionD'].filter((key) => Boolean(row[key])).length, 0);
   const incomplete = questions.filter((row) => ['optionA', 'optionB', 'optionC', 'optionD'].some((key) => !row[key])).map((row) => row.questionNumber);
   const numbers = questions.map((row) => Number(row.questionNumber));
   const duplicates = numbers.filter((number, index) => numbers.indexOf(number) !== index);
   const warnings = [...new Set([...incomplete.map((number) => `Question ${number} is missing one or more options.`), ...duplicates.map((number) => `Question ${number} is duplicated.`)])];
-  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: questions.filter((row) => row.correctOption).length, requiresReview: incomplete.length + duplicates.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned; enter questions manually or provide a text-based PDF.' };
+  if (/\uFFFD|[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(sourceText)) warnings.unshift('The PDF text contains unmapped glyphs. Do not publish until the affected Hindi text is corrected or OCR is run.');
+  return { questions, extractedTextLength: sourceText.length, statistics: { questionsImported: questions.length, optionsImported: optionCount, correctAnswersImported: questions.filter((row) => row.correctOption).length, requiresReview: questions.length, incompleteQuestionNumbers: incomplete, duplicateQuestionNumbers: [...new Set(duplicates)] }, warnings, warning: questions.length ? 'Imported text is a draft. Review every question and option before saving or publishing.' : 'No numbered text questions were detected. This PDF may be scanned or use an unsupported legacy font; run OCR in the configured worker or enter questions manually.' };
 }
 function appendQuestionText(question: any, value: string) { question.title = `${question.title || ''} ${value}`.normalize('NFC').replace(/\s+/g, ' ').trim(); }
 async function extractAnswerKey(buffer: Buffer) {
-  const parsed = await pdfParse(buffer);
-  return parseAnswerKeyText(String(parsed.text || ''));
+  const extracted = await extractPdfText(buffer);
+  return { ...parseAnswerKeyText(extracted.text), pages: extracted.pages, corruptGlyphs: extracted.corruptGlyphs };
 }
 export function parseAnswerKeyText(rawText: string) {
   const text = String(rawText || '').normalize('NFC');

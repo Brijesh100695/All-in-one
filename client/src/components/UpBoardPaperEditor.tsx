@@ -56,6 +56,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, number>>({});
+  const [uploadState, setUploadState] = useState<Partial<Record<AssetKind, string>>>({});
   const [retryFiles, setRetryFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [queuedFiles, setQueuedFiles] = useState<Partial<Record<AssetKind, File>>>({});
   const [uploadErrors, setUploadErrors] = useState<Partial<Record<AssetKind, string>>>({});
@@ -331,20 +332,23 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     const task = (async () => {
       try {
         setRetryFiles((old) => ({ ...old, [kind]: file }));
+        setUploadState((old) => ({ ...old, [kind]: 'Validating PDF signature…' }));
         setUploadErrors((old) => { const { [kind]: _previous, ...rest } = old; return rest; });
         await validatePdf(file);
-        setProgress((old) => ({ ...old, [kind]: 0 }));
+        setProgress((old) => { const { [kind]: _failed, ...rest } = old; return rest; });
         setError('');
         // Parse the administrator's local file before contacting private
         // storage. A slow/misconfigured Cloudinary service must not prevent the
         // number-wise MCQ editor from being populated immediately.
-        if (kind === 'QUESTION_PAPER') { extractionCompleted = await importQuestionsFromPdf(file, targetPaper); extractionFailed = !extractionCompleted; }
+        if (kind === 'QUESTION_PAPER') { setUploadState((old) => ({ ...old, [kind]: 'Extracting text for review…' })); extractionCompleted = await importQuestionsFromPdf(file, targetPaper); extractionFailed = !extractionCompleted; }
+        setUploadState((old) => ({ ...old, [kind]: 'Uploading private PDF…' }));
         const complete = await api.uploadBoardPaperAsset(portal, targetPaper.id, kind, file, (percent) => setProgress((old) => ({ ...old, [kind]: percent })));
         const savedPaper = applyPersistedPaper({ ...targetPaper, ...complete.paper });
         setQueuedFiles((old) => { const { [kind]: _uploaded, ...rest } = old; return rest; });
-        setProgress((old) => ({ ...old, [kind]: 80 }));
-        if (kind === 'ANSWER_KEY') { extractionCompleted = await importAnswersFromPdf(file, savedPaper); extractionFailed = !extractionCompleted; }
+        setUploadState((old) => ({ ...old, [kind]: 'Storage verified' }));
+        if (kind === 'ANSWER_KEY') { setUploadState((old) => ({ ...old, [kind]: 'Mapping answers by question number…' })); extractionCompleted = await importAnswersFromPdf(file, savedPaper); extractionFailed = !extractionCompleted; }
         setProgress((old) => ({ ...old, [kind]: 100 }));
+        setUploadState((old) => ({ ...old, [kind]: extractionFailed ? 'Review required' : 'Ready' }));
         setUploadErrors((old) => { const { [kind]: _completed, ...rest } = old; return rest; });
         setNotice(extractionFailed
           ? `${assetLabels[kind]} uploaded and verified, but text extraction needs manual review. The PDF remains available and the editable fields were preserved.`
@@ -354,6 +358,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
       } catch (cause: any) {
         setProgress((old) => ({ ...old, [kind]: 0 }));
         const message = cause.message || 'Upload failed. Retry the selected file.';
+        setUploadState((old) => ({ ...old, [kind]: `Failed: ${message}` }));
         setUploadErrors((old) => ({ ...old, [kind]: message }));
         // Online MCQ exams can run from the structured questions alone. If
         // extraction succeeded but optional private storage is unavailable,
@@ -361,7 +366,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
         if (extractionCompleted && kind === 'QUESTION_PAPER' && formRef.current.examinationMode === 'ONLINE_MCQ') {
           setRetryFiles((old) => { const { [kind]: _retry, ...rest } = old; return rest; });
           setQueuedFiles((old) => { const { [kind]: _queued, ...rest } = old; return rest; });
-          setProgress((old) => ({ ...old, [kind]: 100 }));
+          setProgress((old) => { const { [kind]: _failed, ...rest } = old; return rest; });
           setError('');
           setNotice(`Questions extracted successfully. Optional private PDF storage is unavailable: ${message} You can continue configuring this online MCQ exam.`);
         } else setError(message);
@@ -376,6 +381,7 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
     if (!file) return;
     try { await validatePdf(file); } catch (cause: any) { setError(cause.message); return; }
     setQueuedFiles((old) => ({ ...old, [kind]: file }));
+    setUploadState((old) => ({ ...old, [kind]: 'File selected' }));
     setError('');
     try {
       // Answers are mapped only after a question-paper workflow has settled.
@@ -393,9 +399,8 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
   // soon as the administrator corrects the highlighted fields, finish the
   // same draft/upload flow automatically without another Save Draft click.
   const queuedDetailsReady = Boolean(
-    (formRef.current.subjectId || String(formRef.current.subjectName || '').trim())
+    formRef.current.subjectId
       && String(formRef.current.title || '').trim()
-      && String(formRef.current.paperCode || '').trim()
       && Number(formRef.current.maximumMarks) > 0
       && Number(formRef.current.durationMinutes) > 0,
   );
@@ -514,11 +519,17 @@ export function UpBoardPaperEditor({section=5,bank=[],duration=60, portal = 'up-
         : await api.extractBoardAnswerKey(portal, targetPaper.id);
       const byNumber = new Map((result.answers || []).map((answer: any) => [String(answer.questionNumber), answer.correctOption]));
       const currentQuestions = formRef.current.questions || [];
-      updateForm((old: any) => ({ ...old, questions: old.questions.map((question: any) => byNumber.has(String(question.questionNumber)) ? { ...question, correctOption: byNumber.get(String(question.questionNumber)) } : question) }));
+      const conflicts = currentQuestions.filter((question: any) => question.correctOption && byNumber.has(String(question.questionNumber)) && question.correctOption !== byNumber.get(String(question.questionNumber))).map((question: any) => question.questionNumber);
+      updateForm((old: any) => ({ ...old, questions: old.questions.map((question: any) => {
+        const extracted = byNumber.get(String(question.questionNumber));
+        // A reviewer-selected answer is authoritative. Never silently replace
+        // it with an OCR/PDF guess; surface the conflict for explicit review.
+        return extracted && !question.correctOption ? { ...question, correctOption: extracted } : question;
+      }) }));
       const questionNumbers = new Set(currentQuestions.map((question: any) => String(question.questionNumber)));
-      const mapped = (result.answers || []).filter((answer: any) => questionNumbers.has(String(answer.questionNumber))).length;
+      const mapped = (result.answers || []).filter((answer: any) => questionNumbers.has(String(answer.questionNumber)) && !currentQuestions.find((question: any) => String(question.questionNumber) === String(answer.questionNumber))?.correctOption).length;
       const missing = currentQuestions.filter((question: any) => !byNumber.has(String(question.questionNumber))).map((question: any) => question.questionNumber);
-      setNotice(`Answer key extracted: ${result.statistics?.answersExtracted || 0} · mapped to questions: ${mapped} · missing: ${missing.length} · duplicates/invalid: ${(result.warnings || []).length}. Review mappings, then Save All Questions.`);
+      setNotice(`Answer key extracted: ${result.statistics?.answersExtracted || 0} · mapped to unanswered questions: ${mapped} · missing: ${missing.length} · conflicts preserved: ${conflicts.length} · duplicates/invalid: ${(result.warnings || []).length}. Review mappings, then Save All Questions.`);
       return true;
     } catch (cause: any) { setError(cause.message || 'Answer-key extraction failed.'); return false; } finally { extracting.current.delete(key); setBusy(false); }
   };
