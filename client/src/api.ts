@@ -103,6 +103,12 @@ export function removeStoredToken(): void {
 const waitBeforeRetry = (milliseconds: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
+// Render's free instances can take longer than the former three-second retry
+// window to accept their first request after an idle period.  Keep retries
+// limited to safe reads and authentication, but give a cold instance enough
+// time to become available before reporting a failure to the student.
+const RENDER_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
+
 async function request<T>(endpoint: string, options: RequestInit = {}, retryCount = 0): Promise<T> {
   const token = getStoredToken();
   const isAuthEndpoint =
@@ -142,8 +148,8 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
       headers,
     });
   } catch (error) {
-    if (retryableRequest && retryCount < 2) {
-      await waitBeforeRetry(1000 * 2 ** retryCount);
+    if (retryableRequest && retryCount < RENDER_RETRY_DELAYS_MS.length) {
+      await waitBeforeRetry(RENDER_RETRY_DELAYS_MS[retryCount]);
       return request<T>(endpoint, options, retryCount + 1);
     }
 
@@ -155,8 +161,8 @@ async function request<T>(endpoint: string, options: RequestInit = {}, retryCoun
     );
   }
 
-  if (retryableRequest && [502, 503, 504].includes(response.status) && retryCount < 2) {
-    await waitBeforeRetry(1000 * 2 ** retryCount);
+  if (retryableRequest && [502, 503, 504].includes(response.status) && retryCount < RENDER_RETRY_DELAYS_MS.length) {
+    await waitBeforeRetry(RENDER_RETRY_DELAYS_MS[retryCount]);
     return request<T>(endpoint, options, retryCount + 1);
   }
 
