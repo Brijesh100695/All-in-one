@@ -24,6 +24,10 @@ const configuredOrigins = [
   process.env.PUBLIC_APP_URL,
   process.env.CLIENT_URL,
   ...(process.env.CORS_ORIGINS || '').split(','),
+  // The current Vercel production alias is intentionally explicit.  The API
+  // accepts credentialed browser requests, so do not broaden this to every
+  // *.vercel.app preview deployment.
+  'https://all-in-one-one-indol.vercel.app',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
 ].map((origin) => String(origin || '').trim().replace(/\/$/, '')).filter(Boolean);
