@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Mail,
   Lock,
@@ -28,28 +28,6 @@ interface AuthModalProps {
   onModeChange?: (mode: 'login' | 'register') => void;
 }
 
-// Authentic Google Multi-Color G Icon
-const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg className={className} viewBox="0 0 24 24">
-    <path
-      fill="#4285F4"
-      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-    />
-  </svg>
-);
-
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   initialMode = 'login',
@@ -70,6 +48,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existingAccountEmail, setExistingAccountEmail] = useState<string | null>(null);
+  const googleButtonRef = useRef<HTMLDivElement>(null);
 
   const changeMode = (nextMode: 'login' | 'register') => {
     setMode(nextMode);
@@ -100,7 +79,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Initialize official Google Identity Services when modal opens
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || googleLoading) return;
 
     const setupGoogle = () => {
       const google = (window as any).google;
@@ -121,6 +100,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             auto_select: false,
             cancel_on_tap_outside: true,
           });
+          // Use the official GIS button instead of a One Tap prompt.  One Tap
+          // can be blocked by FedCM/privacy controls even after a user clicks
+          // our page button, while the rendered button opens the account
+          // chooser as a direct user-initiated authentication flow.
+          if (googleButtonRef.current) {
+            googleButtonRef.current.replaceChildren();
+            google.accounts.id.renderButton(googleButtonRef.current, {
+              type: 'standard',
+              theme: 'outline',
+              size: 'large',
+              text: 'continue_with',
+              shape: 'rectangular',
+              width: Math.max(260, Math.floor(googleButtonRef.current.clientWidth || 400)),
+            });
+          }
         } catch (e) {
           console.warn('Google GSI initialization notice:', e);
         }
@@ -133,7 +127,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const timer = setTimeout(setupGoogle, 600);
       return () => clearTimeout(timer);
     }
-  }, [isOpen]);
+  }, [isOpen, googleLoading]);
 
   if (!isOpen) return null;
 
@@ -164,23 +158,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } finally {
       setGoogleLoading(false);
     }
-  };
-
-  // Primary Google Sign-In Click Handler
-  const handleGoogleClick = () => {
-    setError(null);
-    const google = (window as any).google;
-    if (!google?.accounts?.id) {
-      setError('Google Sign-In is still loading. Please wait a moment and try again.');
-      return;
-    }
-    // GIS returns an ID credential to the callback initialized above. Never
-    // send a browser-provided email or Google ID as a substitute credential.
-    google.accounts.id.prompt((notification: any) => {
-      if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
-        setError('Google Sign-In could not open. Please allow Google sign-in or use email and password.');
-      }
-    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -357,26 +334,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </button>
           )}
 
-          {/* 1. Google Sign-In Button (Single Clean Professional Button) */}
-          <div>
-            <button
-              type="button"
-              onClick={handleGoogleClick}
-              disabled={googleLoading || loading}
-              className="w-full min-h-12 py-2.5 px-4 rounded-lg border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm transition-colors shadow-xs flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
-            >
-              {googleLoading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-slate-300 border-t-tn-blue rounded-full animate-spin" />
-                  <span>Signing in with Google...</span>
-                </>
-              ) : (
-                <>
-                  <GoogleIcon />
-                  <span>Continue with Google</span>
-                </>
-              )}
-            </button>
+          {/* Google renders its own button so clicking it always starts a
+              direct account-chooser flow, rather than a blockable One Tap prompt. */}
+          <div className="min-h-11">
+            {googleLoading ? (
+              <div className="flex min-h-11 items-center justify-center gap-2 rounded border border-slate-300 bg-white text-sm font-semibold text-slate-700">
+                <div className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-tn-blue" />
+                Signing in with Google...
+              </div>
+            ) : (
+              <div ref={googleButtonRef} className="flex min-h-11 w-full justify-center" />
+            )}
           </div>
 
           {/* Divider */}
